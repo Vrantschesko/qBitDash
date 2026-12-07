@@ -1,9 +1,9 @@
 # qBitDash — Remote qBittorrent Dashboard for Android
 
-**qBitDash** turns any **Android phone or tablet (Android 8.0–15+)** into a full desktop-grade control center for your PC's qBittorrent client; complete with a guided in-app setup wizard, multi-PC fleet overview, 1-tap Magnet & `.torrent` link handling, a persistent live `↓ DL / ↑ UL` transfer speed notification tray, interactive expandable & fullscreen speed graphs, automatic PC-offline alerts, and remote editing of qBittorrent preferences.
+**qBitDash** turns any **Android phone or tablet (Android 8.0–15+)** into a full desktop-grade control center for your PC's qBittorrent client — complete with a guided in-app setup wizard, multi-PC fleet overview, 1-tap Magnet & `.torrent` link handling, a persistent live `↓ DL / ↑ UL` transfer speed notification tray, interactive expandable & fullscreen speed graphs, automatic PC-offline alerts, and remote editing of qBittorrent preferences.
 
 > [!WARNING]
-> **This project is vibecoded.** The code was written almost entirely by AI coding assistants, with me directing, testing and fixing things along the way, not by an experienced Android developer. It works well for me day to day, but it has not had a professional code or security review. Use it at your own risk. Bug reports, feature requests and pull requests are welcome.
+> **This project is vibecoded.** The code was written almost entirely by AI coding assistants, with me directing, testing and fixing things along the way, not by an experienced Android developer. It works well for me day to day, but it has not had a professional code or security review. Expect rough edges, and use it at your own risk. Bug reports, feature requests and pull requests are welcome.
 
 ---
 
