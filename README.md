@@ -6,7 +6,18 @@
 > **This project is vibecoded.** The code was written almost entirely by AI coding assistants, with me directing, testing and fixing things along the way, not by an experienced Android developer. It works well for me day to day, but it has not had a professional code or security review. Expect rough edges, and use it at your own risk. Bug reports, feature requests and pull requests are welcome.
 
 ---
+## Screenshots
 
+<table align="center">
+  <tr>
+    <td align="center"><img src="screenshots/dashboard.jpg" width="280" alt="Torrent dashboard with live speed graph"><br><b>Dashboard</b></td>
+    <td align="center"><img src="screenshots/psc.jpg" width="280" alt="Multi-PC fleet overview"><br><b>Multi-PC overview</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/inspector.jpg" width="280" alt="Torrent inspector"><br><b>Torrent inspector</b></td>
+    <td align="center"><img src="screenshots/settings.jpg" width="280" alt="App settings"><br><b>Settings</b></td>
+  </tr>
+</table>
 ## Key Features
 
 - **Guided 4-Step Setup & Live 5-Stage Connection Diagnostics**: Walks you through enabling qBittorrent WebUI, allowing Windows Firewall, finding your PC IP, and testing reachability + authentication with actionable fix hints.
