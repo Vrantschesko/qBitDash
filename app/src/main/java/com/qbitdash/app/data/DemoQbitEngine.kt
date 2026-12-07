@@ -20,7 +20,6 @@ import com.qbitdash.app.model.TorrentProperties
 import com.qbitdash.app.model.TorrentStateGroup
 import com.qbitdash.app.model.TrackerItem
 import com.qbitdash.app.util.FormatUtils
-import kotlin.math.sin
 import kotlin.random.Random
 
 /**
@@ -30,6 +29,8 @@ import kotlin.random.Random
 class DemoQbitEngine(private val variant: Int = 0) {
 
     private var tick = 0
+    private val dlTargetByHash = mutableMapOf<String, Long>()
+    private val upTargetByHash = mutableMapOf<String, Long>()
     var simulateOffline: Boolean = false
     private var altSpeedMode: Boolean = false
     private var prefs = RemoteQbitPreferences(
@@ -294,8 +295,9 @@ class DemoQbitEngine(private val variant: Int = 0) {
             throw IllegalStateException("Simulated PC Offline mode is active (disable in Server menu)")
         }
         tick++
-        val wave = 0.85 + 0.25 * sin(tick * 0.45)
         val speedCapFactor = if (altSpeedMode) 0.14 else 1.0
+        val activeDlCap = if (altSpeedMode) prefs.altDlLimit else prefs.dlLimit
+        val activeUpCap = if (altSpeedMode) prefs.altUpLimit else prefs.upLimit
 
         var totalDl = 0L
         var totalUp = 0L
@@ -303,10 +305,37 @@ class DemoQbitEngine(private val variant: Int = 0) {
         val updatedTorrents = torrents.mapValues { (_, t) ->
             when {
                 t.state == "downloading" || t.state == "forcedDL" -> {
-                    val jitter = Random.nextLong(-1_200_000L, 1_500_000L)
-                    val baseDl = ((t.dlspeed.coerceAtLeast(14_000_000L) * wave + jitter) * speedCapFactor)
-                        .toLong().coerceAtLeast(650_000L)
-                    val baseUp = ((baseDl * 0.14) * speedCapFactor).toLong().coerceAtLeast(80_000L)
+                    val nominalDl = dlTargetByHash.getOrPut(t.hash) { t.dlspeed.coerceAtLeast(18_000_000L) }
+                    val nextTarget = if (Random.nextFloat() < 0.12f) {
+                        val factor = Random.nextDouble(0.55, 1.45)
+                        (nominalDl * factor).toLong().coerceIn(4_500_000L, 42_000_000L)
+                    } else {
+                        nominalDl
+                    }
+                    dlTargetByHash[t.hash] = nextTarget
+
+                    val prevDl = t.dlspeed.coerceAtLeast(3_000_000L)
+                    val smoothedDl = (prevDl * 0.68 + nextTarget * 0.32)
+                    val microJitter = Random.nextDouble(0.86, 1.14)
+                    val chokeDip = if (Random.nextFloat() < 0.08f) Random.nextDouble(0.45, 0.78) else 1.0
+                    var baseDl = (smoothedDl * microJitter * chokeDip * speedCapFactor).toLong().coerceAtLeast(450_000L)
+                    if (activeDlCap > 0L) {
+                        baseDl = baseDl.coerceAtMost((activeDlCap * Random.nextDouble(0.93, 0.99)).toLong().coerceAtLeast(64_000L))
+                    }
+
+                    val nominalUp = upTargetByHash.getOrPut(t.hash) { t.upspeed.coerceAtLeast(2_200_000L) }
+                    val upTarget = if (Random.nextFloat() < 0.14f) {
+                        (nominalUp * Random.nextDouble(0.50, 1.55)).toLong().coerceIn(500_000L, 6_500_000L)
+                    } else {
+                        nominalUp
+                    }
+                    upTargetByHash[t.hash] = upTarget
+                    val prevUp = t.upspeed.coerceAtLeast(500_000L)
+                    var baseUp = ((prevUp * 0.65 + upTarget * 0.35) * Random.nextDouble(0.84, 1.16) * speedCapFactor)
+                        .toLong().coerceAtLeast(120_000L)
+                    if (activeUpCap > 0L) {
+                        baseUp = baseUp.coerceAtMost((activeUpCap * Random.nextDouble(0.92, 0.99)).toLong().coerceAtLeast(32_000L))
+                    }
                     val newlyDownloaded = (t.downloaded + baseDl * 2).coerceAtMost(t.size)
                     val nextProgress = (newlyDownloaded.toDouble() / t.size.coerceAtLeast(1L)).coerceIn(0.0, 1.0)
                     val left = (t.size - newlyDownloaded).coerceAtLeast(0L)
@@ -329,9 +358,21 @@ class DemoQbitEngine(private val variant: Int = 0) {
                     )
                 }
                 t.state == "uploading" || t.state == "forcedUP" -> {
-                    val jitter = Random.nextLong(-600_000L, 700_000L)
-                    val nextUp = ((t.upspeed.coerceAtLeast(2_500_000L) * wave + jitter) * speedCapFactor)
-                        .toLong().coerceAtLeast(240_000L)
+                    val nominalUp = upTargetByHash.getOrPut(t.hash) { t.upspeed.coerceAtLeast(3_200_000L) }
+                    val upTarget = if (Random.nextFloat() < 0.14f) {
+                        (nominalUp * Random.nextDouble(0.45, 1.65)).toLong().coerceIn(700_000L, 9_500_000L)
+                    } else {
+                        nominalUp
+                    }
+                    upTargetByHash[t.hash] = upTarget
+                    val prevUp = t.upspeed.coerceAtLeast(700_000L)
+                    val burst = if (Random.nextFloat() < 0.07f) Random.nextDouble(1.18, 1.40) else 1.0
+                    val dip = if (Random.nextFloat() < 0.09f) Random.nextDouble(0.45, 0.78) else 1.0
+                    var nextUp = ((prevUp * 0.66 + upTarget * 0.34) * Random.nextDouble(0.85, 1.15) * burst * dip * speedCapFactor)
+                        .toLong().coerceAtLeast(180_000L)
+                    if (activeUpCap > 0L) {
+                        nextUp = nextUp.coerceAtMost((activeUpCap * Random.nextDouble(0.92, 0.99)).toLong().coerceAtLeast(32_000L))
+                    }
                     totalUp += nextUp
                     val newUploaded = t.uploaded + nextUp * 2
                     t.copy(

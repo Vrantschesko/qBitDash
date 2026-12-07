@@ -1,5 +1,11 @@
 # qBitDash Changelog
 
+## v1.5.5 (2026-12-07)
+**Version Code:** 35 | **APK:** `qBitDash-v1.5.5-universal.apk`
+
+### Improvements
+- **More Realistic Demo Speed Simulation:** Replaced the smooth sine-wave speed generator in Demo Mode with organic mean-reverting swarm fluctuations, independent upload/download dynamics, peer choke dips/bursts, and realistic speed-cap oscillation.
+
 ## v1.5.4 (2026-12-07)
 **Version Code:** 34 | **APK:** `qBitDash-v1.5.4-universal.apk`
 
