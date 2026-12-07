@@ -87,7 +87,7 @@ To control your PC safely outside your home Wi-Fi **without** opening ports on y
 1. On your phone, enable **Settings → About phone → tap Build number 7 times**, then enable **Developer options → USB debugging**.
 2. Connect your phone via USB and run:
    ```bash
-   adb install -r qBitDash-v1.5.3-universal.apk
+   adb install -r qBitDash-v1.5.4-universal.apk
    ```
 
 ### Recommended Android Settings for 24/7 Live Tray Speeds
