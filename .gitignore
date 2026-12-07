@@ -1,0 +1,25 @@
+# Build output
+.gradle/
+.kotlin/
+build/
+app/build/
+
+# Local machine config
+local.properties
+
+# Signing secrets: NEVER upload
+keystore.properties
+*.jks
+*.keystore
+
+# APKs go in Releases, not the code
+*.apk
+*.aab
+
+# Editor & staging files
+.idea/
+*.iml
+captures/
+.backup/
+upload/
+upload-release-apk/
