@@ -87,7 +87,7 @@ To control your PC safely outside your home Wi-Fi **without** opening ports on y
 1. On your phone, enable **Settings → About phone → tap Build number 7 times**, then enable **Developer options → USB debugging**.
 2. Connect your phone via USB and run:
    ```bash
-   adb install -r qBitDash-v1.5.5-universal.apk
+   adb install -r qBitDash-v1.5.6-universal.apk
    ```
 
 ### Recommended Android Settings for 24/7 Live Tray Speeds
@@ -132,7 +132,7 @@ This is an unofficial, independent project. It is not affiliated with, endorsed 
 - **Don't expose the WebUI to the internet with router port forwarding.** For remote access, use a private VPN such as Tailscale, as described above.
 - **Plain HTTP is not encrypted.** That's fine on your home Wi-Fi or over Tailscale, but your password could be read on other networks. Use HTTPS if you connect any other way.
 - **The optional "trust self-signed certificate" setting turns off certificate checks** for that connection. Only enable it for your own PC on networks you trust.
-- **Saved PC passwords are stored unencrypted** in the app's private storage, and may be included in Android device backups. A settings export can also include them if you choose. Keep export files private.
+- **Saved PC passwords (and custom auth headers) are encrypted on-device** using Android Keystore (AES-256-GCM) before being written to the app's private storage, with automatic migration of any previously saved passwords. The encryption key stays bound to your device and is not portable across Android backups. A manual settings export can still include plaintext passwords if you explicitly choose that option — keep export files private.
 
 ### Privacy
 qBitDash has no ads, analytics, tracking or accounts. It only connects to the qBittorrent servers you add yourself. Your settings stay on your phone unless you export them.

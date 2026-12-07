@@ -1,5 +1,12 @@
 # qBitDash Changelog
 
+## v1.5.6 (2026-12-07)
+**Version Code:** 36 | **APK:** `qBitDash-v1.5.6-universal.apk`
+**SHA-256:** `9d7dbea356537e05b98db57c745cad9d3dcdfb55457a8e1f89f6ad4734a340e8`
+
+### Security & Improvements
+- **Encrypted On-Device Password Storage:** Saved PC WebUI passwords and custom auth header values are now encrypted on-device using Android Keystore (AES-256-GCM) before being stored in DataStore, with automatic startup migration of any previously saved plaintext passwords.
+
 ## v1.5.5 (2026-12-07)
 **Version Code:** 35 | **APK:** `qBitDash-v1.5.5-universal.apk`
 

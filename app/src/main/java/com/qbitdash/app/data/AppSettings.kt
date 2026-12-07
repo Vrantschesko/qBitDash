@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.qbitdash.app.model.ServerProfile
 import com.qbitdash.app.model.TorrentStateGroup
+import com.qbitdash.app.util.SecretCrypto
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -459,6 +460,36 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun getSnapshot(): AppSettings = settingsFlow.first()
 
+    /**
+     * Automatically re-saves any legacy plaintext server passwords / custom header values
+     * using Android Keystore AES-256-GCM encryption on startup.
+     */
+    suspend fun migratePlaintextSecretsIfNeeded() {
+        runCatching {
+            val prefs = context.dataStore.data.first()
+            val raw = prefs[Keys.SERVERS_JSON] ?: return@runCatching
+            val arr = JSONArray(raw)
+            var needsMigration = false
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val pw = o.optString("password", "")
+                val hv = o.optString("customHeaderValue", "")
+                if ((pw.isNotEmpty() && !SecretCrypto.isEncrypted(pw)) ||
+                    (hv.isNotEmpty() && !SecretCrypto.isEncrypted(hv))
+                ) {
+                    needsMigration = true
+                    break
+                }
+            }
+            if (needsMigration) {
+                val decoded = parseServersJson(raw)
+                context.dataStore.edit { mutable ->
+                    mutable[Keys.SERVERS_JSON] = encodeServersJson(decoded)
+                }
+            }
+        }
+    }
+
     suspend fun update(transform: (AppSettings) -> AppSettings) {
         val current = getSnapshot()
         val updated = transform(current)
@@ -730,10 +761,10 @@ class SettingsRepository(private val context: Context) {
                         put("basePath", srv.basePath)
                         put("fallbackUrl", srv.fallbackUrl)
                         put("username", srv.username)
-                        put("password", srv.password)
+                        put("password", SecretCrypto.encrypt(srv.password))
                         put("timeoutSeconds", srv.timeoutSeconds)
                         put("customHeaderName", srv.customHeaderName)
-                        put("customHeaderValue", srv.customHeaderValue)
+                        put("customHeaderValue", SecretCrypto.encrypt(srv.customHeaderValue))
                         put("isDemo", srv.isDemo)
                     }
                 )
@@ -759,10 +790,10 @@ class SettingsRepository(private val context: Context) {
                                 basePath = o.optString("basePath", ""),
                                 fallbackUrl = o.optString("fallbackUrl", ""),
                                 username = o.optString("username", "admin"),
-                                password = o.optString("password", ""),
+                                password = SecretCrypto.decrypt(o.optString("password", "")),
                                 timeoutSeconds = o.optInt("timeoutSeconds", 10),
                                 customHeaderName = o.optString("customHeaderName", ""),
-                                customHeaderValue = o.optString("customHeaderValue", ""),
+                                customHeaderValue = SecretCrypto.decrypt(o.optString("customHeaderValue", "")),
                                 isDemo = o.optBoolean("isDemo", false)
                             )
                         )

@@ -210,6 +210,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
+            settingsRepo.migratePlaintextSecretsIfNeeded()
             val initial = settingsRepo.getSnapshot()
             if (!appliedInitialDefaults) {
                 _selectedGroup.value = initial.defaultFilterGroup
