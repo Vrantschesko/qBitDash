@@ -757,8 +757,7 @@ private fun PcWalkthroughStepContent(
                                 "3. Set up a free Dynamic DNS hostname (such as DuckDNS.org or No-IP) or Cloudflare Tunnel so your address stays valid even if your ISP changes your home public IP.\n" +
                                 "4. Make sure you use a very strong WebUI password (and ideally HTTPS via Caddy/Nginx/Cloudflare),\n" +
                                 "5. Put http://your-name.duckdns.org:58080 (or https://...) in Worldwide Fallback URL on the next screen!",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodyMedium
                         )
                     }
                 }

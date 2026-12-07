@@ -19,6 +19,7 @@ import com.qbitdash.app.model.TorrentFileItem
 import com.qbitdash.app.model.TorrentProperties
 import com.qbitdash.app.model.TorrentStateGroup
 import com.qbitdash.app.model.TrackerItem
+import com.qbitdash.app.model.TransferCheckpoint
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -62,12 +63,17 @@ class QbitRepository(
     val fleetSpeedHistory: StateFlow<List<SpeedSample>> = _fleetSpeedHistory.asStateFlow()
 
     private val serverSpeedHistories = ConcurrentHashMap<String, List<SpeedSample>>()
+    private val serverTransferLedgers = ConcurrentHashMap<String, List<TransferCheckpoint>>()
     private val cacheFile: File by lazy { File(appContext.filesDir, "speed_history_cache.json") }
+    private val ledgerFile: File by lazy { File(appContext.filesDir, "transfer_ledger.json") }
     @Volatile
     private var lastCacheSaveMs: Long = 0L
+    @Volatile
+    private var lastLedgerSaveMs: Long = 0L
 
     init {
         loadSpeedHistoryCache()
+        loadTransferLedger()
     }
 
     private var activeSyncedServerId: String? = null
@@ -125,7 +131,11 @@ class QbitRepository(
             knownCompletedHashes.clear()
             hasSeededInitialCompletions = false
             val cachedHistory = serverSpeedHistories[server.id].orEmpty()
-            _snapshot.value = MainDataSnapshot(speedHistory = cachedHistory)
+            val cachedLedger = serverTransferLedgers[server.id].orEmpty()
+            _snapshot.value = MainDataSnapshot(
+                speedHistory = cachedHistory,
+                transferCheckpoints = cachedLedger
+            )
         }
 
         val prev = _snapshot.value
@@ -146,7 +156,17 @@ class QbitRepository(
             serverSpeedHistories[server.id] = nextHistory
             saveSpeedHistoryCacheThrottled()
 
-            val next = nextRaw.copy(speedHistory = nextHistory)
+            val nextLedger = recordTransferCheckpoint(
+                serverId = server.id,
+                nowMs = System.currentTimeMillis(),
+                alltimeDl = if (nextRaw.serverState.alltimeDl > 0L) nextRaw.serverState.alltimeDl else nextRaw.serverState.dlInfoData,
+                alltimeUl = if (nextRaw.serverState.alltimeUl > 0L) nextRaw.serverState.alltimeUl else nextRaw.serverState.upInfoData
+            )
+
+            val next = nextRaw.copy(
+                speedHistory = nextHistory,
+                transferCheckpoints = nextLedger
+            )
             _snapshot.value = next
 
             // Keep active computer's overview live-synced in computerOverviews map too!
@@ -380,6 +400,70 @@ class QbitRepository(
                     upSpeed = o.optLong("u", 0L)
                 )
             )
+        }
+    }
+
+    private fun recordTransferCheckpoint(
+        serverId: String,
+        nowMs: Long,
+        alltimeDl: Long,
+        alltimeUl: Long
+    ): List<TransferCheckpoint> {
+        val cutoff = nowMs - 26L * 3_600_000L
+        val existing = serverTransferLedgers[serverId].orEmpty().filter { it.timestampMs >= cutoff }
+        val last = existing.lastOrNull()
+        val updated = if (last == null || nowMs - last.timestampMs >= 60_000L) {
+            (existing + TransferCheckpoint(nowMs, alltimeDl, alltimeUl)).takeLast(1600)
+        } else {
+            existing
+        }
+        serverTransferLedgers[serverId] = updated
+        if (last == null || nowMs - lastLedgerSaveMs >= 60_000L) {
+            lastLedgerSaveMs = nowMs
+            saveTransferLedger()
+        }
+        return updated
+    }
+
+    private fun loadTransferLedger() {
+        runCatching {
+            if (!ledgerFile.exists()) return
+            val root = JSONObject(ledgerFile.readText(Charsets.UTF_8))
+            val cutoff = System.currentTimeMillis() - 26L * 3_600_000L
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                val arr = root.optJSONArray(id) ?: continue
+                val list = buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val t = o.optLong("t", 0L)
+                        if (t >= cutoff) {
+                            add(TransferCheckpoint(t, o.optLong("d", 0L), o.optLong("u", 0L)))
+                        }
+                    }
+                }
+                if (list.isNotEmpty()) serverTransferLedgers[id] = list
+            }
+        }
+    }
+
+    private fun saveTransferLedger() {
+        runCatching {
+            val root = JSONObject()
+            serverTransferLedgers.forEach { (id, list) ->
+                val arr = JSONArray()
+                list.forEach { cp ->
+                    arr.put(
+                        JSONObject()
+                            .put("t", cp.timestampMs)
+                            .put("d", cp.alltimeDl)
+                            .put("u", cp.alltimeUl)
+                    )
+                }
+                root.put(id, arr)
+            }
+            ledgerFile.writeText(root.toString(), Charsets.UTF_8)
         }
     }
 

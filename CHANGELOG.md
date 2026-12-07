@@ -1,5 +1,15 @@
 # qBitDash Changelog
 
+## v1.5.7 (2026-12-07)
+**Version Code:** 37 | **APK:** `qBitDash-v1.5.7-universal.apk`
+**SHA-256:** `d51b1e008499f1eb27faadc7aac94d858b16b9682395050f1214de91abbc2bf6`
+
+### New Features & Improvements
+- **Collapsible Settings Search Bar:** Added a search toggle icon next to the help (`?`) icon in App Settings so the search bar starts hidden and expands on tap, matching the Torrents tab.
+- **Notification Priority Option:** Added a **Priority Notification** toggle under **Background Service & Live Speed Tray** to choose between a minimized low-priority tray notification or a silent priority notification kept near the top of the shade and status bar.
+- **Daily (Since 00:00) & Rolling Window Transfer Totals:** Added toggles in **Advanced Card Telemetry & Graph** to display today's upload/download since midnight (`00:00`) and/or a configurable rolling window (`3h`, `6h`, `12h`, or `24h`) tracked from qBittorrent's lifetime transfer counters.
+- **Setup Wizard Typography Polish:** Matched the Method B instructions font and contrast to Method A while keeping it collapsed by default.
+
 ## v1.5.6 (2026-12-07)
 **Version Code:** 36 | **APK:** `qBitDash-v1.5.6-universal.apk`
 **SHA-256:** `9d7dbea356537e05b98db57c745cad9d3dcdfb55457a8e1f89f6ad4734a340e8`

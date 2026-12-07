@@ -1027,6 +1027,51 @@ private fun LiveTelemetryCard(
                 }
             }
 
+            if (settings.showDailyTransferTotals) {
+                val (dailyDl, dailyUl) = snapshot.dailyTransferTotals()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Today (00:00) ↓ ${FormatUtils.formatBytes(dailyDl, settings)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = dlColor
+                    )
+                    Text(
+                        text = "Today ↑ ${FormatUtils.formatBytes(dailyUl, settings)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = ulColor
+                    )
+                }
+            }
+
+            if (settings.showRollingTransferTotals) {
+                val win = settings.rollingTransferWindow
+                val (rollDl, rollUl) = snapshot.rollingTransferTotals(win.hours)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Last ${win.label} ↓ ${FormatUtils.formatBytes(rollDl, settings)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = dlColor
+                    )
+                    Text(
+                        text = "Last ${win.label} ↑ ${FormatUtils.formatBytes(rollUl, settings)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = ulColor
+                    )
+                }
+            }
+
             HorizontalDivider()
             Row(
                 modifier = Modifier.fillMaxWidth(),

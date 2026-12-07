@@ -21,6 +21,7 @@ import com.qbitdash.app.util.FormatUtils
 object NotificationHelper {
 
     const val CHANNEL_LIVE_TRAY = "qbit_live_speed_tray"
+    const val CHANNEL_LIVE_TRAY_HIGH = "qbit_live_speed_tray_priority"
     const val CHANNEL_SERVER_ALERTS = "qbit_server_alerts"
     const val CHANNEL_COMPLETION_ALERTS = "qbit_completion_alerts"
 
@@ -69,10 +70,22 @@ object NotificationHelper {
 
         val liveChannel = NotificationChannel(
             CHANNEL_LIVE_TRAY,
-            "Live Speed Tray Monitor",
+            "Live Speed Tray Monitor (Low Priority)",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Silent persistent notification showing real-time qBittorrent download and upload speeds."
+            description = "Silent minimized notification showing real-time qBittorrent download and upload speeds."
+            setShowBadge(false)
+            enableVibration(false)
+            setSound(null, null)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+
+        val liveHighChannel = NotificationChannel(
+            CHANNEL_LIVE_TRAY_HIGH,
+            "Live Speed Tray Monitor (Priority)",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Silent priority notification kept near the top of your shade and status bar."
             setShowBadge(false)
             enableVibration(false)
             setSound(null, null)
@@ -96,7 +109,7 @@ object NotificationHelper {
             description = "Notifies you when a torrent finishes downloading on your PC."
         }
 
-        nm.createNotificationChannels(listOf(liveChannel, offlineChannel, completionChannel))
+        nm.createNotificationChannels(listOf(liveChannel, liveHighChannel, offlineChannel, completionChannel))
     }
 
     fun buildLiveTrayNotification(
@@ -167,7 +180,8 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_LIVE_TRAY)
+        val channelId = if (settings.notifHighPriority) CHANNEL_LIVE_TRAY_HIGH else CHANNEL_LIVE_TRAY
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(if (!snapshot.isOnline && snapshot.consecutiveFailures > 0) R.drawable.ic_stat_offline else R.drawable.ic_stat_transfer)
             .setContentTitle(title)
             .setContentText(subtitle)
@@ -179,6 +193,7 @@ object NotificationHelper {
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setPriority(if (settings.notifHighPriority) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)

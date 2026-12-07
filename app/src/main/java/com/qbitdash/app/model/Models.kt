@@ -193,6 +193,12 @@ data class SpeedSample(
     val upSpeed: Long
 )
 
+data class TransferCheckpoint(
+    val timestampMs: Long,
+    val alltimeDl: Long,
+    val alltimeUl: Long
+)
+
 data class MainDataSnapshot(
     val rid: Int = 0,
     val torrents: Map<String, TorrentItem> = emptyMap(),
@@ -207,8 +213,37 @@ data class MainDataSnapshot(
     val lastUpdatedMs: Long = 0L,
     val lastError: String? = null,
     val consecutiveFailures: Int = 0,
-    val speedHistory: List<SpeedSample> = emptyList()
-)
+    val speedHistory: List<SpeedSample> = emptyList(),
+    val transferCheckpoints: List<TransferCheckpoint> = emptyList()
+) {
+    fun dailyTransferTotals(nowMs: Long = System.currentTimeMillis()): Pair<Long, Long> {
+        val cal = java.util.Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        return transferDeltaSince(cal.timeInMillis)
+    }
+
+    fun rollingTransferTotals(hours: Int, nowMs: Long = System.currentTimeMillis()): Pair<Long, Long> {
+        val cutoff = nowMs - hours.coerceAtLeast(1) * 3_600_000L
+        return transferDeltaSince(cutoff)
+    }
+
+    private fun transferDeltaSince(cutoffMs: Long): Pair<Long, Long> {
+        val curDl = if (serverState.alltimeDl > 0L) serverState.alltimeDl else serverState.dlInfoData
+        val curUl = if (serverState.alltimeUl > 0L) serverState.alltimeUl else serverState.upInfoData
+        if (transferCheckpoints.isEmpty()) return 0L to 0L
+        val baseline = transferCheckpoints.lastOrNull { it.timestampMs <= cutoffMs }
+            ?: transferCheckpoints.firstOrNull { it.timestampMs >= cutoffMs }
+            ?: return 0L to 0L
+        val dlDelta = (curDl - baseline.alltimeDl).coerceAtLeast(0L)
+        val ulDelta = (curUl - baseline.alltimeUl).coerceAtLeast(0L)
+        return dlDelta to ulDelta
+    }
+}
 
 data class TorrentFileItem(
     val index: Int,
