@@ -18,6 +18,7 @@
     <td align="center"><img src="screenshots/settings.jpg" width="280" alt="App settings"><br><b>Settings</b></td>
   </tr>
 </table>
+
 ## Key Features
 
 - **Guided 4-Step Setup & Live 5-Stage Connection Diagnostics**: Walks you through enabling qBittorrent WebUI, allowing Windows Firewall, finding your PC IP, and testing reachability + authentication with actionable fix hints.
