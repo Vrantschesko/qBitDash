@@ -1,8 +1,23 @@
 # qBitDash — Remote qBittorrent Dashboard for Android
 
-**qBitDash** turns any **Android phone or tablet (Android 8.0–15+)** into a full desktop-grade control center for your PC's qBittorrent client — complete with a guided in-app setup wizard, multi-PC fleet overview, 1-tap Magnet & `.torrent` link handling, a persistent live `↓ DL / ↑ UL` transfer speed notification tray, interactive expandable & fullscreen speed graphs, automatic PC-offline alerts, and remote editing of qBittorrent preferences.
+**qBitDash** turns any **Android phone or tablet (Android 8.0–15+)** into a full desktop-grade control center for your PC's qBittorrent client; complete with a guided in-app setup wizard, multi-PC fleet overview, 1-tap Magnet & `.torrent` link handling, a persistent live `↓ DL / ↑ UL` transfer speed notification tray, interactive expandable & fullscreen speed graphs, automatic PC-offline alerts, and remote editing of qBittorrent preferences.
+
+> [!WARNING]
+> **This project is vibecoded.** The code was written almost entirely by AI coding assistants, with me directing, testing and fixing things along the way, not by an experienced Android developer. It works well for me day to day, but it has not had a professional code or security review. Expect rough edges, and use it at your own risk. Bug reports, feature requests and pull requests are welcome.
 
 ---
+## Screenshots
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="screenshots/dashboard.jpg" width="280" alt="Torrent dashboard with live speed graph"><br><b>Dashboard</b></td>
+    <td align="center"><img src="screenshots/psc.jpg" width="280" alt="Multi-PC fleet overview"><br><b>Multi-PC overview</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/inspector.jpg" width="280" alt="Torrent inspector"><br><b>Torrent inspector</b></td>
+    <td align="center"><img src="screenshots/settings.jpg" width="280" alt="App settings"><br><b>Settings</b></td>
+  </tr>
+</table>
 
 ## Key Features
 
@@ -101,6 +116,35 @@ To run unit tests:
 ```
 
 > **Signing release builds:** By default, if `keystore.properties` is not present, `assembleRelease` falls back to debug signing so anyone can build out of the box. To sign with your own release keystore, copy `keystore.properties.example` to `keystore.properties` and fill in your keystore details.
+
+---
+
+## Disclaimers
+
+### Legal use only
+qBitDash is a remote control for your own qBittorrent client. It does not host, index, search for or provide any content. Only download and share files you have the right to, such as Linux distributions, open-source software, public-domain works or your own files. Downloading or sharing copyrighted material without permission is illegal in many countries and can lead to warnings, fines or legal action. You alone are responsible for what you download and share, and for following the laws where you live.
+
+### Not affiliated with qBittorrent
+This is an unofficial, independent project. It is not affiliated with, endorsed by or supported by the qBittorrent project or its developers. qBittorrent, Android, Google Play, Tailscale, Windows and all other product names are trademarks of their respective owners and are mentioned only to describe compatibility.
+
+### Security
+- **Your qBittorrent WebUI gives full control of your PC's torrent client**, including where files are saved. Always set a strong, unique WebUI password.
+- **Don't expose the WebUI to the internet with router port forwarding.** For remote access, use a private VPN such as Tailscale, as described above.
+- **Plain HTTP is not encrypted.** That's fine on your home Wi-Fi or over Tailscale, but your password could be read on other networks. Use HTTPS if you connect any other way.
+- **The optional "trust self-signed certificate" setting turns off certificate checks** for that connection. Only enable it for your own PC on networks you trust.
+- **Saved PC passwords are stored unencrypted** in the app's private storage, and may be included in Android device backups. A settings export can also include them if you choose. Keep export files private.
+
+### Privacy
+qBitDash has no ads, analytics, tracking or accounts. It only connects to the qBittorrent servers you add yourself. Your settings stay on your phone unless you export them.
+
+### Battery and data use
+The live speed notification polls your PC in the background. This uses some battery and, away from home, mobile data. You can change the polling rate or turn the service off in Settings.
+
+### Sideloaded APK
+The APK is not distributed through Google Play. Android will ask you to allow installing from unknown sources, and Play Protect may show a warning. Only download the APK from this repository's Releases page.
+
+### No warranty
+This software is provided "as is", without warranty of any kind, as stated in the MIT License. The author is not liable for any data loss, damage, legal consequences or other issues that come from using it.
 
 ---
 
