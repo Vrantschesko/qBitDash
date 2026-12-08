@@ -19,7 +19,6 @@ import com.qbitdash.app.model.TorrentFileItem
 import com.qbitdash.app.model.TorrentProperties
 import com.qbitdash.app.model.TorrentStateGroup
 import com.qbitdash.app.model.TrackerItem
-import com.qbitdash.app.model.TransferCheckpoint
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -63,17 +62,12 @@ class QbitRepository(
     val fleetSpeedHistory: StateFlow<List<SpeedSample>> = _fleetSpeedHistory.asStateFlow()
 
     private val serverSpeedHistories = ConcurrentHashMap<String, List<SpeedSample>>()
-    private val serverTransferLedgers = ConcurrentHashMap<String, List<TransferCheckpoint>>()
     private val cacheFile: File by lazy { File(appContext.filesDir, "speed_history_cache.json") }
-    private val ledgerFile: File by lazy { File(appContext.filesDir, "transfer_ledger.json") }
     @Volatile
     private var lastCacheSaveMs: Long = 0L
-    @Volatile
-    private var lastLedgerSaveMs: Long = 0L
 
     init {
         loadSpeedHistoryCache()
-        loadTransferLedger()
     }
 
     private var activeSyncedServerId: String? = null
@@ -131,11 +125,7 @@ class QbitRepository(
             knownCompletedHashes.clear()
             hasSeededInitialCompletions = false
             val cachedHistory = serverSpeedHistories[server.id].orEmpty()
-            val cachedLedger = serverTransferLedgers[server.id].orEmpty()
-            _snapshot.value = MainDataSnapshot(
-                speedHistory = cachedHistory,
-                transferCheckpoints = cachedLedger
-            )
+            _snapshot.value = MainDataSnapshot(speedHistory = cachedHistory)
         }
 
         val prev = _snapshot.value
@@ -156,33 +146,7 @@ class QbitRepository(
             serverSpeedHistories[server.id] = nextHistory
             saveSpeedHistoryCacheThrottled()
 
-            // Compute actual torrent payload deltas (excludes TCP/uTP/DHT protocol overhead!)
-            var payloadDlGain = 0L
-            var payloadUlGain = 0L
-            if (prev.torrents.isNotEmpty()) {
-                nextRaw.torrents.forEach { (hash, nt) ->
-                    val pt = prev.torrents[hash]
-                    if (pt != null) {
-                        if (nt.downloaded > pt.downloaded) payloadDlGain += (nt.downloaded - pt.downloaded)
-                        if (nt.uploaded > pt.uploaded) payloadUlGain += (nt.uploaded - pt.uploaded)
-                    } else {
-                        if (nt.downloadedSession > 0L) payloadDlGain += nt.downloadedSession
-                        if (nt.uploadedSession > 0L) payloadUlGain += nt.uploadedSession
-                    }
-                }
-            }
-
-            val nextLedger = recordTransferCheckpoint(
-                serverId = server.id,
-                nowMs = System.currentTimeMillis(),
-                dlGain = payloadDlGain,
-                ulGain = payloadUlGain
-            )
-
-            val next = nextRaw.copy(
-                speedHistory = nextHistory,
-                transferCheckpoints = nextLedger
-            )
+            val next = nextRaw.copy(speedHistory = nextHistory)
             _snapshot.value = next
 
             // Keep active computer's overview live-synced in computerOverviews map too!
@@ -416,83 +380,6 @@ class QbitRepository(
                     upSpeed = o.optLong("u", 0L)
                 )
             )
-        }
-    }
-
-    private fun recordTransferCheckpoint(
-        serverId: String,
-        nowMs: Long,
-        dlGain: Long,
-        ulGain: Long
-    ): List<TransferCheckpoint> {
-        val cutoff = nowMs - 26L * 3_600_000L
-        val existing = serverTransferLedgers[serverId].orEmpty().filter { it.timestampMs >= cutoff }
-        val last = existing.lastOrNull()
-        val nextCumDl = (last?.alltimeDl ?: 0L) + dlGain.coerceAtLeast(0L)
-        val nextCumUl = (last?.alltimeUl ?: 0L) + ulGain.coerceAtLeast(0L)
-
-        val updated = when {
-            last == null -> listOf(TransferCheckpoint(nowMs, nextCumDl, nextCumUl))
-            nowMs - last.timestampMs >= 60_000L -> {
-                (existing + TransferCheckpoint(nowMs, nextCumDl, nextCumUl)).takeLast(1600)
-            }
-            dlGain > 0L || ulGain > 0L -> {
-                existing.dropLast(1) + TransferCheckpoint(last.timestampMs, nextCumDl, nextCumUl)
-            }
-            else -> existing
-        }
-        serverTransferLedgers[serverId] = updated
-        if (last == null || nowMs - lastLedgerSaveMs >= 30_000L) {
-            lastLedgerSaveMs = nowMs
-            saveTransferLedger()
-        }
-        return updated
-    }
-
-    private fun loadTransferLedger() {
-        runCatching {
-            if (!ledgerFile.exists()) return
-            val root = JSONObject(ledgerFile.readText(Charsets.UTF_8))
-            // v2 stores payload-only cumulative deltas; ignore legacy v1 raw overhead ledgers
-            if (root.optInt("version", 1) < 2) return
-            val serversObj = root.optJSONObject("servers") ?: return
-            val cutoff = System.currentTimeMillis() - 26L * 3_600_000L
-            val keys = serversObj.keys()
-            while (keys.hasNext()) {
-                val id = keys.next()
-                val arr = serversObj.optJSONArray(id) ?: continue
-                val list = buildList {
-                    for (i in 0 until arr.length()) {
-                        val o = arr.optJSONObject(i) ?: continue
-                        val t = o.optLong("t", 0L)
-                        if (t >= cutoff) {
-                            add(TransferCheckpoint(t, o.optLong("d", 0L), o.optLong("u", 0L)))
-                        }
-                    }
-                }
-                if (list.isNotEmpty()) serverTransferLedgers[id] = list
-            }
-        }
-    }
-
-    private fun saveTransferLedger() {
-        runCatching {
-            val root = JSONObject().put("version", 2)
-            val serversObj = JSONObject()
-            serverTransferLedgers.forEach { (id, list) ->
-                val arr = JSONArray()
-                list.forEach { cp ->
-                    arr.put(
-                        JSONObject()
-                            .put("t", cp.timestampMs)
-                            .put("d", cp.alltimeDl)
-                            .put("u", cp.alltimeUl)
-                    )
-                }
-                serversObj.put(id, arr)
-            }
-            root.put("servers", serversObj)
-            ledgerFile.writeText(root.toString(), Charsets.UTF_8)
         }
     }
 

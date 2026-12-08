@@ -93,7 +93,6 @@ import com.qbitdash.app.data.DecimalPrecision
 import com.qbitdash.app.data.GraphColorPalette
 import com.qbitdash.app.data.GraphLineThickness
 import com.qbitdash.app.data.ProgressBarThickness
-import com.qbitdash.app.data.RollingTransferWindow
 import com.qbitdash.app.data.SettingsRepository
 import com.qbitdash.app.data.SpeedDisplayOrder
 import com.qbitdash.app.data.SwipeCardAction
@@ -871,7 +870,7 @@ fun AppSettingsScreen(
                     }
 
                     // A2. Advanced Torrent Card, Graph & UI Tuning
-                    if (matchesSearch("card", "graph", "history", "progress", "bar", "thickness", "queue", "ratio", "remaining", "hash", "limit", "clock", "24", "add", "expand", "session", "upload", "download", "totals", "daily", "rolling", "24h", "12h", "6h", "3h")) {
+                    if (matchesSearch("card", "graph", "history", "progress", "bar", "thickness", "queue", "ratio", "remaining", "hash", "limit", "clock", "24", "add", "expand", "session", "upload", "download", "totals")) {
                         item {
                             CollapsibleSettingsCard(
                                 icon = Icons.Default.Palette,
@@ -892,30 +891,6 @@ fun AppSettingsScreen(
                                     checked = settings.showSessionTransferTotals,
                                     onCheckedChange = { v -> onUpdateSettings { it.copy(showSessionTransferTotals = v) } }
                                 )
-                                SettingSwitchItem(
-                                    title = "Show Daily Upload & Download (Since 00:00)",
-                                    subtitle = "Track data transferred since midnight using qBittorrent lifetime counters",
-                                    checked = settings.showDailyTransferTotals,
-                                    onCheckedChange = { v -> onUpdateSettings { it.copy(showDailyTransferTotals = v) } }
-                                )
-                                SettingSwitchItem(
-                                    title = "Show Rolling Window Upload & Download",
-                                    subtitle = "Track data transferred over a rolling 3h / 6h / 12h / 24h window",
-                                    checked = settings.showRollingTransferTotals,
-                                    onCheckedChange = { v -> onUpdateSettings { it.copy(showRollingTransferTotals = v) } }
-                                )
-                                if (settings.showRollingTransferTotals) {
-                                    Text("Rolling Window Length", style = MaterialTheme.typography.labelLarge)
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        RollingTransferWindow.entries.forEach { win ->
-                                            FilterChip(
-                                                selected = settings.rollingTransferWindow == win,
-                                                onClick = { onUpdateSettings { it.copy(rollingTransferWindow = win) } },
-                                                label = { Text("Last ${win.label}") }
-                                            )
-                                        }
-                                    }
-                                }
                                 SettingSwitchItem(
                                     title = "Always Show Share Ratio While Downloading",
                                     subtitle = "Show Ratio next to ETA even before 100%",

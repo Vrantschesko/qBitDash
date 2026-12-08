@@ -90,13 +90,6 @@ enum class GraphColorPalette(val label: String) {
     CUSTOM("Custom Colors")
 }
 
-enum class RollingTransferWindow(val label: String, val hours: Int) {
-    H3("3h", 3),
-    H6("6h", 6),
-    H12("12h", 12),
-    H24("24h", 24)
-}
-
 enum class PeerSortOption(val label: String) {
     DOWN_SPEED("Down Speed"),
     UP_SPEED("Up Speed"),
@@ -224,10 +217,7 @@ data class AppSettings(
     val peerSortDescending: Boolean = true,
     val altSpeedEmoji: String = "🐢",
     val normalSpeedEmoji: String = "⚡",
-    val showSessionTransferTotals: Boolean = false,
-    val showDailyTransferTotals: Boolean = false,
-    val showRollingTransferTotals: Boolean = false,
-    val rollingTransferWindow: RollingTransferWindow = RollingTransferWindow.H24
+    val showSessionTransferTotals: Boolean = false
 ) {
     fun effectiveAltEmoji(): String = altSpeedEmoji.trim().ifBlank { "🐢" }
     fun effectiveNormalEmoji(): String = normalSpeedEmoji.trim().ifBlank { "⚡" }
@@ -357,9 +347,6 @@ class SettingsRepository(private val context: Context) {
         val ALT_SPEED_EMOJI = stringPreferencesKey("alt_speed_emoji")
         val NORMAL_SPEED_EMOJI = stringPreferencesKey("normal_speed_emoji")
         val SHOW_SESSION_TOTALS = booleanPreferencesKey("show_session_totals")
-        val SHOW_DAILY_TOTALS = booleanPreferencesKey("show_daily_totals")
-        val SHOW_ROLLING_TOTALS = booleanPreferencesKey("show_rolling_totals")
-        val ROLLING_TRANSFER_WINDOW = stringPreferencesKey("rolling_transfer_window")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -470,10 +457,7 @@ class SettingsRepository(private val context: Context) {
             peerSortDescending = prefs[Keys.PEER_SORT_DESCENDING] ?: true,
             altSpeedEmoji = prefs[Keys.ALT_SPEED_EMOJI] ?: "🐢",
             normalSpeedEmoji = prefs[Keys.NORMAL_SPEED_EMOJI] ?: "⚡",
-            showSessionTransferTotals = prefs[Keys.SHOW_SESSION_TOTALS] ?: false,
-            showDailyTransferTotals = prefs[Keys.SHOW_DAILY_TOTALS] ?: false,
-            showRollingTransferTotals = prefs[Keys.SHOW_ROLLING_TOTALS] ?: false,
-            rollingTransferWindow = enumOrDefault(prefs[Keys.ROLLING_TRANSFER_WINDOW], RollingTransferWindow.H24)
+            showSessionTransferTotals = prefs[Keys.SHOW_SESSION_TOTALS] ?: false
         )
     }
 
@@ -623,9 +607,6 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ALT_SPEED_EMOJI] = s.altSpeedEmoji
             prefs[Keys.NORMAL_SPEED_EMOJI] = s.normalSpeedEmoji
             prefs[Keys.SHOW_SESSION_TOTALS] = s.showSessionTransferTotals
-            prefs[Keys.SHOW_DAILY_TOTALS] = s.showDailyTransferTotals
-            prefs[Keys.SHOW_ROLLING_TOTALS] = s.showRollingTransferTotals
-            prefs[Keys.ROLLING_TRANSFER_WINDOW] = s.rollingTransferWindow.name
         }
     }
 

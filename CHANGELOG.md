@@ -1,5 +1,12 @@
 # qBitDash Changelog
 
+## v1.5.9 (2026-12-08)
+**Version Code:** 39 | **APK:** `qBitDash-v1.5.9-universal.apk`
+**SHA-256:** `02504e3867d7e9b39a4a092849117d3caec3eef34ec0c528c68e7766be1f5f7d`
+
+### Changes
+- **Removed Daily & Rolling Transfer Totals:** Removed the client-side Daily (`00:00`) and rolling window (`3h`/`6h`/`12h`/`24h`) transfer total counters, as qBittorrent's WebUI API does not provide native time-bucketed transfer history without protocol-overhead and partial-sync artifacts. Native **Session Upload & Download Totals** remain available.
+
 ## v1.5.8 (2026-12-08)
 **Version Code:** 38 | **APK:** `qBitDash-v1.5.8-universal.apk`
 **SHA-256:** `385569a88edd30684359b718e8b121ce9c9b98fda079d3c0a7cd8f569cd401d3`
