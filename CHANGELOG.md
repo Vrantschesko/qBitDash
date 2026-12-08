@@ -1,5 +1,13 @@
 # qBitDash Changelog
 
+## v1.5.10 (2026-12-08)
+**Version Code:** 40 | **APK:** `qBitDash-v1.5.10-universal.apk`
+**SHA-256:** `371d59cc25dc32258993744c4a81f06656d7256bc92afdc2e02a9b5b6ec85db4`
+
+### New Features & Improvements
+- **Scroll-to-Top Button:** Added a floating scroll-to-top (`↑`) button above the Add button on the Torrents screen that appears automatically after scrolling down.
+- **Scroll-Locked Torrent Swipe Gestures:** Disabled horizontal swipe-to-pause/delete gestures while the torrent list is actively scrolling (plus a `220ms` settle cooldown and `65%` drag threshold) so fast scrolling through long torrent lists won't accidentally trigger actions.
+
 ## v1.5.9 (2026-12-08)
 **Version Code:** 39 | **APK:** `qBitDash-v1.5.9-universal.apk`
 **SHA-256:** `02504e3867d7e9b39a4a092849117d3caec3eef34ec0c528c68e7766be1f5f7d`

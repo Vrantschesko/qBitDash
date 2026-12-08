@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Pause
@@ -71,6 +73,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -80,12 +83,16 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -158,6 +165,20 @@ fun DashboardScreen(
     var showGlobalLimitsDialog by remember { mutableStateOf(false) }
     var showCategoriesManagerDialog by remember { mutableStateOf(false) }
     var showExpandedGraph by rememberSaveable { mutableStateOf(false) }
+
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val showScrollToTop by remember { derivedStateOf { listState.firstVisibleItemIndex >= 2 } }
+    val isListScrolling by remember { derivedStateOf { listState.isScrollInProgress } }
+    var swipeAllowed by remember { mutableStateOf(true) }
+    LaunchedEffect(isListScrolling) {
+        if (isListScrolling) {
+            swipeAllowed = false
+        } else {
+            delay(220L)
+            swipeAllowed = true
+        }
+    }
     var pendingDeleteHashes by remember { mutableStateOf<List<String>?>(null) }
     var pendingGlobalConfirm by remember { mutableStateOf<Pair<String, Boolean>?>(null) } // title to isPause
 
@@ -383,12 +404,28 @@ fun DashboardScreen(
             )
         },
         floatingActionButton = {
-            if (selectedHashes.isEmpty()) {
-                ExtendedFloatingActionButton(
-                    onClick = onOpenAddTorrent,
-                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text("Add Magnet / Torrent") }
-                )
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AnimatedVisibility(visible = showScrollToTop) {
+                    SmallFloatingActionButton(
+                        onClick = {
+                            coroutineScope.launch { listState.animateScrollToItem(0) }
+                        },
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ) {
+                        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Scroll to top")
+                    }
+                }
+                if (selectedHashes.isEmpty()) {
+                    ExtendedFloatingActionButton(
+                        onClick = onOpenAddTorrent,
+                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                        text = { Text("Add Magnet / Torrent") }
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -517,6 +554,7 @@ fun DashboardScreen(
             }
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 92.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -651,6 +689,7 @@ fun DashboardScreen(
                             settings = settings,
                             isSelected = isSelected,
                             inSelectionMode = selectedHashes.isNotEmpty(),
+                            swipeAllowed = swipeAllowed,
                             onTap = {
                                 if (selectedHashes.isNotEmpty()) {
                                     onToggleSelect(torrent.hash)
@@ -1089,6 +1128,7 @@ private fun TorrentRowWrapper(
     settings: AppSettings,
     isSelected: Boolean,
     inSelectionMode: Boolean,
+    swipeAllowed: Boolean,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     onQuickPauseResume: () -> Unit,
@@ -1111,10 +1151,10 @@ private fun TorrentRowWrapper(
 
     var lastSwipeProgress by remember { mutableFloatStateOf(0f) }
     val dismissState = rememberSwipeToDismissBoxState(
-        positionalThreshold = { totalDistance -> totalDistance * 0.62f },
+        positionalThreshold = { totalDistance -> totalDistance * 0.65f },
         confirmValueChange = { target ->
-            // Require a deliberate horizontal drag past 45% of card width so fast vertical scrolling never triggers swipe actions!
-            if (lastSwipeProgress < 0.45f) return@rememberSwipeToDismissBoxState false
+            // Require list to be settled AND a deliberate horizontal drag past 45% of card width
+            if (!swipeAllowed || lastSwipeProgress < 0.45f) return@rememberSwipeToDismissBoxState false
             when (target) {
                 SwipeToDismissBoxValue.StartToEnd -> {
                     if (settings.swipeRightAction != SwipeCardAction.NONE) {
@@ -1142,6 +1182,7 @@ private fun TorrentRowWrapper(
 
     SwipeToDismissBox(
         state = dismissState,
+        gesturesEnabled = swipeAllowed,
         enableDismissFromStartToEnd = settings.swipeRightAction != SwipeCardAction.NONE,
         enableDismissFromEndToStart = settings.swipeLeftAction != SwipeCardAction.NONE,
         backgroundContent = {

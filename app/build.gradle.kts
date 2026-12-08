@@ -21,8 +21,8 @@ android {
         applicationId = "com.qbitdash.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "1.5.9"
+        versionCode = 40
+        versionName = "1.5.10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
