@@ -156,11 +156,27 @@ class QbitRepository(
             serverSpeedHistories[server.id] = nextHistory
             saveSpeedHistoryCacheThrottled()
 
+            // Compute actual torrent payload deltas (excludes TCP/uTP/DHT protocol overhead!)
+            var payloadDlGain = 0L
+            var payloadUlGain = 0L
+            if (prev.torrents.isNotEmpty()) {
+                nextRaw.torrents.forEach { (hash, nt) ->
+                    val pt = prev.torrents[hash]
+                    if (pt != null) {
+                        if (nt.downloaded > pt.downloaded) payloadDlGain += (nt.downloaded - pt.downloaded)
+                        if (nt.uploaded > pt.uploaded) payloadUlGain += (nt.uploaded - pt.uploaded)
+                    } else {
+                        if (nt.downloadedSession > 0L) payloadDlGain += nt.downloadedSession
+                        if (nt.uploadedSession > 0L) payloadUlGain += nt.uploadedSession
+                    }
+                }
+            }
+
             val nextLedger = recordTransferCheckpoint(
                 serverId = server.id,
                 nowMs = System.currentTimeMillis(),
-                alltimeDl = if (nextRaw.serverState.alltimeDl > 0L) nextRaw.serverState.alltimeDl else nextRaw.serverState.dlInfoData,
-                alltimeUl = if (nextRaw.serverState.alltimeUl > 0L) nextRaw.serverState.alltimeUl else nextRaw.serverState.upInfoData
+                dlGain = payloadDlGain,
+                ulGain = payloadUlGain
             )
 
             val next = nextRaw.copy(
@@ -406,19 +422,27 @@ class QbitRepository(
     private fun recordTransferCheckpoint(
         serverId: String,
         nowMs: Long,
-        alltimeDl: Long,
-        alltimeUl: Long
+        dlGain: Long,
+        ulGain: Long
     ): List<TransferCheckpoint> {
         val cutoff = nowMs - 26L * 3_600_000L
         val existing = serverTransferLedgers[serverId].orEmpty().filter { it.timestampMs >= cutoff }
         val last = existing.lastOrNull()
-        val updated = if (last == null || nowMs - last.timestampMs >= 60_000L) {
-            (existing + TransferCheckpoint(nowMs, alltimeDl, alltimeUl)).takeLast(1600)
-        } else {
-            existing
+        val nextCumDl = (last?.alltimeDl ?: 0L) + dlGain.coerceAtLeast(0L)
+        val nextCumUl = (last?.alltimeUl ?: 0L) + ulGain.coerceAtLeast(0L)
+
+        val updated = when {
+            last == null -> listOf(TransferCheckpoint(nowMs, nextCumDl, nextCumUl))
+            nowMs - last.timestampMs >= 60_000L -> {
+                (existing + TransferCheckpoint(nowMs, nextCumDl, nextCumUl)).takeLast(1600)
+            }
+            dlGain > 0L || ulGain > 0L -> {
+                existing.dropLast(1) + TransferCheckpoint(last.timestampMs, nextCumDl, nextCumUl)
+            }
+            else -> existing
         }
         serverTransferLedgers[serverId] = updated
-        if (last == null || nowMs - lastLedgerSaveMs >= 60_000L) {
+        if (last == null || nowMs - lastLedgerSaveMs >= 30_000L) {
             lastLedgerSaveMs = nowMs
             saveTransferLedger()
         }
@@ -429,11 +453,14 @@ class QbitRepository(
         runCatching {
             if (!ledgerFile.exists()) return
             val root = JSONObject(ledgerFile.readText(Charsets.UTF_8))
+            // v2 stores payload-only cumulative deltas; ignore legacy v1 raw overhead ledgers
+            if (root.optInt("version", 1) < 2) return
+            val serversObj = root.optJSONObject("servers") ?: return
             val cutoff = System.currentTimeMillis() - 26L * 3_600_000L
-            val keys = root.keys()
+            val keys = serversObj.keys()
             while (keys.hasNext()) {
                 val id = keys.next()
-                val arr = root.optJSONArray(id) ?: continue
+                val arr = serversObj.optJSONArray(id) ?: continue
                 val list = buildList {
                     for (i in 0 until arr.length()) {
                         val o = arr.optJSONObject(i) ?: continue
@@ -450,7 +477,8 @@ class QbitRepository(
 
     private fun saveTransferLedger() {
         runCatching {
-            val root = JSONObject()
+            val root = JSONObject().put("version", 2)
+            val serversObj = JSONObject()
             serverTransferLedgers.forEach { (id, list) ->
                 val arr = JSONArray()
                 list.forEach { cp ->
@@ -461,8 +489,9 @@ class QbitRepository(
                             .put("u", cp.alltimeUl)
                     )
                 }
-                root.put(id, arr)
+                serversObj.put(id, arr)
             }
+            root.put("servers", serversObj)
             ledgerFile.writeText(root.toString(), Charsets.UTF_8)
         }
     }

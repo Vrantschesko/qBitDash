@@ -1,5 +1,12 @@
 # qBitDash Changelog
 
+## v1.5.8 (2026-12-08)
+**Version Code:** 38 | **APK:** `qBitDash-v1.5.8-universal.apk`
+**SHA-256:** `385569a88edd30684359b718e8b121ce9c9b98fda079d3c0a7cd8f569cd401d3`
+
+### Fixes
+- **Accurate Payload-Only Daily & Rolling Transfer Totals:** Switched the Today (`00:00`) and rolling window (`3h`/`6h`/`12h`/`24h`) counters from raw `alltime_dl` / `alltime_ul` socket totals to actual per-torrent payload deltas, preventing BitTorrent TCP/uTP ACK and DHT protocol overhead while seeding from counting as downloaded MiB when nothing is downloading.
+
 ## v1.5.7 (2026-12-07)
 **Version Code:** 37 | **APK:** `qBitDash-v1.5.7-universal.apk`
 **SHA-256:** `d51b1e008499f1eb27faadc7aac94d858b16b9682395050f1214de91abbc2bf6`

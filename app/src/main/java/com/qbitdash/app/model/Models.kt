@@ -233,14 +233,13 @@ data class MainDataSnapshot(
     }
 
     private fun transferDeltaSince(cutoffMs: Long): Pair<Long, Long> {
-        val curDl = if (serverState.alltimeDl > 0L) serverState.alltimeDl else serverState.dlInfoData
-        val curUl = if (serverState.alltimeUl > 0L) serverState.alltimeUl else serverState.upInfoData
         if (transferCheckpoints.isEmpty()) return 0L to 0L
+        val latest = transferCheckpoints.last()
         val baseline = transferCheckpoints.lastOrNull { it.timestampMs <= cutoffMs }
             ?: transferCheckpoints.firstOrNull { it.timestampMs >= cutoffMs }
             ?: return 0L to 0L
-        val dlDelta = (curDl - baseline.alltimeDl).coerceAtLeast(0L)
-        val ulDelta = (curUl - baseline.alltimeUl).coerceAtLeast(0L)
+        val dlDelta = (latest.alltimeDl - baseline.alltimeDl).coerceAtLeast(0L)
+        val ulDelta = (latest.alltimeUl - baseline.alltimeUl).coerceAtLeast(0L)
         return dlDelta to ulDelta
     }
 }
