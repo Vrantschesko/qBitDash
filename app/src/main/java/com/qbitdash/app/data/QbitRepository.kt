@@ -385,6 +385,25 @@ class QbitRepository(
 
     companion object {
         const val MAX_STORED_SPEED_SAMPLES = 300
+
+        /**
+         * Exponential retry backoff after 3 consecutive failures so qBittorrent's
+         * WebUI anti-brute-force IP ban is never triggered during outages or auth errors.
+         *
+         * Failures 0..3 -> normal interval
+         * Failure 4     -> 30s
+         * Failure 5     -> 60s
+         * Failure 6     -> 2m
+         * Failure 7     -> 4m
+         * Failure 8+    -> 5m (cap)
+         */
+        fun computeRetryDelayMs(baseIntervalMs: Long, consecutiveFailures: Int): Long {
+            val safeBase = baseIntervalMs.coerceAtLeast(1000L)
+            if (consecutiveFailures <= 3) return safeBase
+            val step = (consecutiveFailures - 4).coerceIn(0, 4)
+            val backoffMs = (30_000L shl step).coerceAtMost(300_000L)
+            return maxOf(safeBase, backoffMs)
+        }
     }
 
     suspend fun refreshSingleComputer(profile: ServerProfile) {

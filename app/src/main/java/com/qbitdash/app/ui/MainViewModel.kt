@@ -255,7 +255,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (s.hasCompletedSetup && s.autoPollAllComputers && _destination.value == AppDestination.COMPUTERS && s.servers.size > 1) {
                     qbitRepo.refreshAllComputers()
                 }
-                delay(s.foregroundPollIntervalMs.coerceAtLeast(1000L))
+                val failures = qbitRepo.snapshot.value.consecutiveFailures
+                val nextDelayMs = com.qbitdash.app.data.QbitRepository.computeRetryDelayMs(
+                    baseIntervalMs = s.foregroundPollIntervalMs,
+                    consecutiveFailures = failures
+                )
+                delay(nextDelayMs)
             }
         }
     }

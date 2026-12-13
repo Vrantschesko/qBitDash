@@ -157,14 +157,18 @@ class QbitMonitorService : Service() {
                 val isIdle = outcome.snapshot.isOnline &&
                     outcome.snapshot.serverState.dlInfoSpeed == 0L &&
                     outcome.snapshot.serverState.upInfoSpeed == 0L
-                val delayMs = if (_isUiInForeground.value) {
+                val baseDelayMs = if (_isUiInForeground.value) {
                     settings.foregroundPollIntervalMs
                 } else if (settings.idleSlowPollingEnabled && isIdle) {
                     (settings.backgroundPollIntervalMs * 2L).coerceAtMost(600_000L)
                 } else {
                     settings.backgroundPollIntervalMs
                 }
-                delay(delayMs.coerceAtLeast(1000L))
+                val delayMs = com.qbitdash.app.data.QbitRepository.computeRetryDelayMs(
+                    baseIntervalMs = baseDelayMs,
+                    consecutiveFailures = outcome.snapshot.consecutiveFailures
+                )
+                delay(delayMs)
             }
         }
     }

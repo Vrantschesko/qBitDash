@@ -1,5 +1,12 @@
 # qBitDash Changelog
 
+## v1.5.11 (2026-12-13)
+**Version Code:** 41 | **APK:** `qBitDash-v1.5.11-universal.apk`
+**SHA-256:** `11d313801ba2b8c5844894fb2df5752602a6b4942447000d06c8ed5a85ce4646`
+
+### Improvements
+- **Exponential Connection Retry Backoff:** After 3 consecutive connection or authentication failures, both foreground and background polling now back off exponentially (`30s → 1m → 2m → 4m → 5m` max) to prevent triggering qBittorrent's WebUI IP ban during outages or credential errors, resetting immediately on reconnection.
+
 ## v1.5.10 (2026-12-08)
 **Version Code:** 40 | **APK:** `qBitDash-v1.5.10-universal.apk`
 **SHA-256:** `371d59cc25dc32258993744c4a81f06656d7256bc92afdc2e02a9b5b6ec85db4`
