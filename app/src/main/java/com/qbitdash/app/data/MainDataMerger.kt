@@ -13,9 +13,25 @@ import com.qbitdash.app.model.ServerState
 import com.qbitdash.app.model.TorrentFileItem
 import com.qbitdash.app.model.TorrentItem
 import com.qbitdash.app.model.TorrentProperties
+import com.qbitdash.app.model.TorrentStateGroup
 import com.qbitdash.app.model.TrackerItem
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.EnumMap
+
+data class TorrentOverviewSummary(
+    val totalTorrents: Int,
+    val downloadingCount: Int,
+    val seedingCount: Int,
+    val pausedCount: Int,
+    val completedCount: Int,
+    val stalledCount: Int,
+    val queuedCount: Int,
+    val checkingCount: Int,
+    val erroredCount: Int,
+    val totalTorrentsSizeBytes: Long,
+    val topActiveTorrents: List<TorrentItem>
+)
 
 /**
  * Handles differential JSON merging for `/api/v2/sync/maindata` and structured parsing
@@ -23,89 +39,233 @@ import org.json.JSONObject
  */
 object MainDataMerger {
 
+    /**
+     * Single-pass O(N) summary of all torrent state counts, payload size, and top-3 active transfers.
+     * Avoids 10 separate collection traversals + full O(N log N) sorting on every poll tick.
+     */
+    fun summarizeTorrentsForOverview(torrents: Collection<TorrentItem>): TorrentOverviewSummary {
+        var downloading = 0
+        var seeding = 0
+        var paused = 0
+        var completed = 0
+        var stalled = 0
+        var queued = 0
+        var checking = 0
+        var errored = 0
+        var totalSize = 0L
+
+        var top1: TorrentItem? = null
+        var top1Speed = -1L
+        var top2: TorrentItem? = null
+        var top2Speed = -1L
+        var top3: TorrentItem? = null
+        var top3Speed = -1L
+
+        for (t in torrents) {
+            val isPaused = t.isPausedOrStopped
+            if (isPaused) paused++
+            val isDl = t.isDownloadingPhase
+            val isSeed = t.isSeedingPhase
+            if (isDl && !isPaused) downloading++
+            if (isSeed && !isPaused) seeding++
+            if (t.progress >= 0.9999 || t.completionOn > 0L || isSeed || t.state == "pausedUP" || t.state == "stoppedUP") {
+                completed++
+            }
+            if (t.state == "stalledDL" || t.state == "stalledUP") stalled++
+            if (t.state == "queuedDL" || t.state == "queuedUP") queued++
+            if (t.isCheckingOrMoving) checking++
+            if (t.isErrored) errored++
+            totalSize += t.size
+
+            val combinedSpeed = t.dlspeed + t.upspeed
+            if (combinedSpeed > top1Speed) {
+                top3 = top2; top3Speed = top2Speed
+                top2 = top1; top2Speed = top1Speed
+                top1 = t; top1Speed = combinedSpeed
+            } else if (combinedSpeed > top2Speed) {
+                top3 = top2; top3Speed = top2Speed
+                top2 = t; top2Speed = combinedSpeed
+            } else if (combinedSpeed > top3Speed) {
+                top3 = t; top3Speed = combinedSpeed
+            }
+        }
+
+        val topActive = buildList(3) {
+            if (top1 != null) add(top1)
+            if (top2 != null) add(top2)
+            if (top3 != null) add(top3)
+        }
+
+        return TorrentOverviewSummary(
+            totalTorrents = torrents.size,
+            downloadingCount = downloading,
+            seedingCount = seeding,
+            pausedCount = paused,
+            completedCount = completed,
+            stalledCount = stalled,
+            queuedCount = queued,
+            checkingCount = checking,
+            erroredCount = errored,
+            totalTorrentsSizeBytes = totalSize,
+            topActiveTorrents = topActive
+        )
+    }
+
+    /**
+     * Single-pass O(N) computation of all [TorrentStateGroup] filter chip counts.
+     */
+    fun computeGroupCounts(torrents: Collection<TorrentItem>): Map<TorrentStateGroup, Int> {
+        val map = EnumMap<TorrentStateGroup, Int>(TorrentStateGroup::class.java)
+        var downloading = 0
+        var seeding = 0
+        var active = 0
+        var completed = 0
+        var paused = 0
+        var stalled = 0
+        var queued = 0
+        var checking = 0
+        var errored = 0
+
+        for (t in torrents) {
+            val isDl = t.isDownloadingPhase
+            val isSeed = t.isSeedingPhase
+            val isPause = t.isPausedOrStopped
+            if (isDl) downloading++
+            if (isSeed) seeding++
+            if (t.isActiveTransfer) active++
+            if (t.progress >= 0.9999 || t.completionOn > 0L || isSeed || t.state == "pausedUP" || t.state == "stoppedUP") {
+                completed++
+            }
+            if (isPause) paused++
+            if (t.state == "stalledDL" || t.state == "stalledUP") stalled++
+            if (t.state == "queuedDL" || t.state == "queuedUP") queued++
+            if (t.isCheckingOrMoving) checking++
+            if (t.isErrored) errored++
+        }
+
+        map[TorrentStateGroup.ALL] = torrents.size
+        map[TorrentStateGroup.DOWNLOADING] = downloading
+        map[TorrentStateGroup.SEEDING] = seeding
+        map[TorrentStateGroup.ACTIVE] = active
+        map[TorrentStateGroup.COMPLETED] = completed
+        map[TorrentStateGroup.PAUSED] = paused
+        map[TorrentStateGroup.STALLED] = stalled
+        map[TorrentStateGroup.QUEUED] = queued
+        map[TorrentStateGroup.CHECKING] = checking
+        map[TorrentStateGroup.ERROR] = errored
+        return map
+    }
+
     fun mergeMainData(previous: MainDataSnapshot, json: JSONObject): MainDataSnapshot {
         val fullUpdate = json.optBoolean("full_update", false) || previous.rid == 0
         val newRid = json.optInt("rid", previous.rid)
 
-        // 1. Torrents map
-        val torrentsMap = if (fullUpdate) {
-            mutableMapOf()
+        // 1. Torrents map — reuse previous map reference when no torrent deltas arrived!
+        val removedTorrentsArr = json.optJSONArray("torrents_removed")
+        val torrentsObj = json.optJSONObject("torrents")
+        val hasTorrentRemovals = removedTorrentsArr != null && removedTorrentsArr.length() > 0
+        val hasTorrentUpdates = torrentsObj != null && torrentsObj.length() > 0
+
+        val torrentsMap: Map<String, TorrentItem> = if (!fullUpdate && !hasTorrentRemovals && !hasTorrentUpdates) {
+            previous.torrents
         } else {
-            previous.torrents.toMutableMap()
-        }
-
-        json.optJSONArray("torrents_removed")?.let { removed ->
-            for (i in 0 until removed.length()) {
-                val hash = removed.optString(i)
-                if (hash.isNotEmpty()) torrentsMap.remove(hash)
+            val mutable = if (fullUpdate) {
+                LinkedHashMap(torrentsObj?.length() ?: 16)
+            } else {
+                LinkedHashMap(previous.torrents)
             }
-        }
-
-        json.optJSONObject("torrents")?.let { torrentsObj ->
-            val keys = torrentsObj.keys()
-            while (keys.hasNext()) {
-                val hash = keys.next()
-                val delta = torrentsObj.optJSONObject(hash) ?: continue
-                val existing = torrentsMap[hash] ?: TorrentItem(hash = hash)
-                torrentsMap[hash] = mergeTorrent(existing, delta)
-            }
-        }
-
-        // 2. Categories map
-        val categoriesMap = if (fullUpdate) {
-            mutableMapOf()
-        } else {
-            previous.categories.toMutableMap()
-        }
-
-        json.optJSONArray("categories_removed")?.let { removed ->
-            for (i in 0 until removed.length()) {
-                val catName = removed.optString(i)
-                if (catName.isNotEmpty()) categoriesMap.remove(catName)
-            }
-        }
-
-        json.optJSONObject("categories")?.let { catsObj ->
-            val keys = catsObj.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val cObj = catsObj.optJSONObject(key)
-                if (cObj != null) {
-                    val existing = categoriesMap[key] ?: CategoryInfo(name = key)
-                    categoriesMap[key] = existing.copy(
-                        name = if (cObj.has("name")) cObj.optString("name", key) else existing.name,
-                        savePath = if (cObj.has("savePath")) cObj.optString("savePath", "") else existing.savePath
-                    )
+            var mutated = fullUpdate
+            if (removedTorrentsArr != null) {
+                for (i in 0 until removedTorrentsArr.length()) {
+                    val hash = removedTorrentsArr.optString(i)
+                    if (hash.isNotEmpty() && mutable.remove(hash) != null) {
+                        mutated = true
+                    }
                 }
             }
+            if (torrentsObj != null) {
+                val keys = torrentsObj.keys()
+                while (keys.hasNext()) {
+                    val hash = keys.next()
+                    val delta = torrentsObj.optJSONObject(hash) ?: continue
+                    val prevItem = mutable[hash]
+                    val existing = prevItem ?: TorrentItem(hash = hash)
+                    val mergedItem = mergeTorrent(existing, delta)
+                    if (prevItem == null || mergedItem != prevItem) {
+                        mutable[hash] = mergedItem
+                        mutated = true
+                    }
+                }
+            }
+            if (mutated) mutable else previous.torrents
         }
 
-        // 3. Tags set
-        val tagsSet = if (fullUpdate) {
-            mutableSetOf()
+        // 2. Categories map — reuse previous map reference when unchanged
+        val removedCatsArr = json.optJSONArray("categories_removed")
+        val catsObj = json.optJSONObject("categories")
+        val hasCatRemovals = removedCatsArr != null && removedCatsArr.length() > 0
+        val hasCatUpdates = catsObj != null && catsObj.length() > 0
+
+        val categoriesMap: Map<String, CategoryInfo> = if (!fullUpdate && !hasCatRemovals && !hasCatUpdates) {
+            previous.categories
         } else {
-            previous.tags.toMutableSet()
+            val mutable = if (fullUpdate) LinkedHashMap() else LinkedHashMap(previous.categories)
+            if (removedCatsArr != null) {
+                for (i in 0 until removedCatsArr.length()) {
+                    val catName = removedCatsArr.optString(i)
+                    if (catName.isNotEmpty()) mutable.remove(catName)
+                }
+            }
+            if (catsObj != null) {
+                val keys = catsObj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val cObj = catsObj.optJSONObject(key)
+                    if (cObj != null) {
+                        val existing = mutable[key] ?: CategoryInfo(name = key)
+                        mutable[key] = existing.copy(
+                            name = if (cObj.has("name")) cObj.optString("name", key) else existing.name,
+                            savePath = if (cObj.has("savePath")) cObj.optString("savePath", "") else existing.savePath
+                        )
+                    }
+                }
+            }
+            mutable
         }
 
-        json.optJSONArray("tags_removed")?.let { removed ->
-            for (i in 0 until removed.length()) {
-                val tag = removed.optString(i)
-                if (tag.isNotEmpty()) tagsSet.remove(tag)
-            }
-        }
+        // 3. Tags set — reuse previous set reference when unchanged
+        val removedTagsArr = json.optJSONArray("tags_removed")
+        val addedTagsArr = json.optJSONArray("tags")
+        val hasTagRemovals = removedTagsArr != null && removedTagsArr.length() > 0
+        val hasTagAdds = addedTagsArr != null && addedTagsArr.length() > 0
 
-        json.optJSONArray("tags")?.let { added ->
-            for (i in 0 until added.length()) {
-                val tag = added.optString(i).trim()
-                if (tag.isNotEmpty()) tagsSet.add(tag)
+        val tagsSet: Set<String> = if (!fullUpdate && !hasTagRemovals && !hasTagAdds) {
+            previous.tags
+        } else {
+            val mutable = if (fullUpdate) LinkedHashSet() else LinkedHashSet(previous.tags)
+            if (removedTagsArr != null) {
+                for (i in 0 until removedTagsArr.length()) {
+                    val tag = removedTagsArr.optString(i)
+                    if (tag.isNotEmpty()) mutable.remove(tag)
+                }
             }
+            if (addedTagsArr != null) {
+                for (i in 0 until addedTagsArr.length()) {
+                    val tag = addedTagsArr.optString(i).trim()
+                    if (tag.isNotEmpty()) mutable.add(tag)
+                }
+            }
+            mutable
         }
 
         // 4. Server state
         val baseState = if (fullUpdate) ServerState() else previous.serverState
-        val mergedServerState = json.optJSONObject("server_state")?.let { sObj ->
+        val sObj = json.optJSONObject("server_state")
+        val mergedServerState = if (sObj != null && sObj.length() > 0) {
             mergeServerState(baseState, sObj)
-        } ?: baseState
+        } else {
+            baseState
+        }
 
         return previous.copy(
             rid = newRid,
@@ -117,11 +277,16 @@ object MainDataMerger {
     }
 
     fun mergeTorrent(existing: TorrentItem, d: JSONObject): TorrentItem {
+        if (d.length() == 0) return existing
         val parsedTags = if (d.has("tags")) {
-            d.optString("tags", "")
-                .split(",")
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
+            val rawTags = d.optString("tags", "")
+            if (rawTags.isEmpty()) {
+                emptyList()
+            } else {
+                rawTags.split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+            }
         } else {
             existing.tags
         }
@@ -192,7 +357,7 @@ object MainDataMerger {
         )
     }
 
-    fun parseFiles(arr: JSONArray): List<TorrentFileItem> = buildList {
+    fun parseFiles(arr: JSONArray): List<TorrentFileItem> = buildList(arr.length()) {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             add(
@@ -209,7 +374,7 @@ object MainDataMerger {
         }
     }
 
-    fun parseTrackers(arr: JSONArray): List<TrackerItem> = buildList {
+    fun parseTrackers(arr: JSONArray): List<TrackerItem> = buildList(arr.length()) {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             add(
@@ -227,28 +392,30 @@ object MainDataMerger {
         }
     }
 
-    fun parsePeers(obj: JSONObject): List<PeerItem> = buildList {
-        val peersObj = obj.optJSONObject("peers") ?: return@buildList
-        val keys = peersObj.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            val p = peersObj.optJSONObject(key) ?: continue
-            add(
-                PeerItem(
-                    key = key,
-                    ip = p.optString("ip", key.substringBefore(":")),
-                    port = p.optInt("port", 0),
-                    country = p.optString("country", ""),
-                    countryCode = p.optString("country_code", ""),
-                    client = p.optString("client", ""),
-                    progress = p.optDouble("progress", 0.0).coerceIn(0.0, 1.0),
-                    dlSpeed = p.optLong("dl_speed", 0L),
-                    upSpeed = p.optLong("up_speed", 0L),
-                    downloaded = p.optLong("downloaded", 0L),
-                    uploaded = p.optLong("uploaded", 0L),
-                    flags = p.optString("flags", "")
+    fun parsePeers(obj: JSONObject): List<PeerItem> {
+        val peersObj = obj.optJSONObject("peers") ?: return emptyList()
+        return buildList(peersObj.length()) {
+            val keys = peersObj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val p = peersObj.optJSONObject(key) ?: continue
+                add(
+                    PeerItem(
+                        key = key,
+                        ip = p.optString("ip", key.substringBefore(":")),
+                        port = p.optInt("port", 0),
+                        country = p.optString("country", ""),
+                        countryCode = p.optString("country_code", ""),
+                        client = p.optString("client", ""),
+                        progress = p.optDouble("progress", 0.0).coerceIn(0.0, 1.0),
+                        dlSpeed = p.optLong("dl_speed", 0L),
+                        upSpeed = p.optLong("up_speed", 0L),
+                        downloaded = p.optLong("downloaded", 0L),
+                        uploaded = p.optLong("uploaded", 0L),
+                        flags = p.optString("flags", "")
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -278,7 +445,7 @@ object MainDataMerger {
 
     fun parsePieceStates(arr: JSONArray): List<Int> = IntArray(arr.length()) { arr.optInt(it, 0) }.toList()
 
-    fun parseLogs(arr: JSONArray): List<LogEntry> = buildList {
+    fun parseLogs(arr: JSONArray): List<LogEntry> = buildList(arr.length()) {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             add(
@@ -292,7 +459,7 @@ object MainDataMerger {
         }
     }
 
-    fun parseSearchPlugins(arr: JSONArray): List<SearchPluginItem> = buildList {
+    fun parseSearchPlugins(arr: JSONArray): List<SearchPluginItem> = buildList(arr.length()) {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             add(
@@ -307,21 +474,23 @@ object MainDataMerger {
         }
     }
 
-    fun parseSearchResults(obj: JSONObject): List<SearchResultItem> = buildList {
-        val arr = obj.optJSONArray("results") ?: return@buildList
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            add(
-                SearchResultItem(
-                    fileName = o.optString("fileName", "Unknown"),
-                    fileUrl = o.optString("fileUrl", ""),
-                    fileSize = o.optLong("fileSize", 0L),
-                    nbSeeders = o.optInt("nbSeeders", 0),
-                    nbLeechers = o.optInt("nbLeechers", 0),
-                    siteUrl = o.optString("siteUrl", ""),
-                    descrLink = o.optString("descrLink", "")
+    fun parseSearchResults(obj: JSONObject): List<SearchResultItem> {
+        val arr = obj.optJSONArray("results") ?: return emptyList()
+        return buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(
+                    SearchResultItem(
+                        fileName = o.optString("fileName", "Unknown"),
+                        fileUrl = o.optString("fileUrl", ""),
+                        fileSize = o.optLong("fileSize", 0L),
+                        nbSeeders = o.optInt("nbSeeders", 0),
+                        nbLeechers = o.optInt("nbLeechers", 0),
+                        siteUrl = o.optString("siteUrl", ""),
+                        descrLink = o.optString("descrLink", "")
+                    )
                 )
-            )
+            }
         }
     }
 

@@ -3,10 +3,13 @@ package com.qbitdash.app.ui
 import android.app.Application
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.qbitdash.app.QbitDashApplication
 import com.qbitdash.app.data.AppSettings
+import com.qbitdash.app.data.MainDataMerger
+import com.qbitdash.app.data.QbitRepository
 import com.qbitdash.app.data.TorrentSortField
 import com.qbitdash.app.model.AddTorrentRequest
 import com.qbitdash.app.model.ComputerOverview
@@ -25,7 +28,10 @@ import com.qbitdash.app.model.TorrentStateGroup
 import com.qbitdash.app.model.TrackerItem
 import com.qbitdash.app.service.NotificationHelper
 import com.qbitdash.app.service.QbitMonitorService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +41,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -49,11 +58,13 @@ enum class AppDestination {
     PAIR_COMPUTER
 }
 
+@Immutable
 data class PendingIncomingTorrent(
     val magnetOrUrl: String = "",
     val torrentFiles: List<Pair<String, ByteArray>> = emptyList()
 )
 
+@Immutable
 data class InspectorState(
     val hash: String = "",
     val isLoading: Boolean = false,
@@ -73,7 +84,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val settings: StateFlow<AppSettings> = settingsRepo.settingsFlow.stateIn(
         viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
+        SharingStarted.Eagerly,
         AppSettings()
     )
 
@@ -153,10 +164,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var foregroundPollJob: Job? = null
     private var inspectorPollJob: Job? = null
+    private val _inspectorActiveTab = MutableStateFlow(0)
     private var appliedInitialDefaults = false
 
+    /**
+     * Single-pass off-UI-thread status chip counts, short-circuited by reference equality when
+     * differential maindata ticks contain only speed history / server_state updates.
+     */
+    val groupCounts: StateFlow<Map<TorrentStateGroup, Int>> = snapshot
+        .map { it.torrents }
+        .distinctUntilChanged { old, new -> old === new || old == new }
+        .map { torrentsMap -> MainDataMerger.computeGroupCounts(torrentsMap.values) }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     val filteredTorrents: StateFlow<List<TorrentItem>> = combine(
-        snapshot,
+        snapshot.map { it.torrents }.distinctUntilChanged { old, new -> old === new || old == new },
         _searchQuery,
         _selectedGroup,
         _selectedCategory,
@@ -165,28 +189,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _sortAscending
     ) { args ->
         @Suppress("UNCHECKED_CAST")
-        val snap = args[0] as MainDataSnapshot
-        val query = (args[1] as String).trim().lowercase()
+        val torrentsMap = args[0] as Map<String, TorrentItem>
+        val query = (args[1] as String).trim()
         val group = args[2] as TorrentStateGroup
         val cat = args[3] as String?
         val tag = args[4] as String?
         val sort = args[5] as TorrentSortField
         val asc = args[6] as Boolean
 
-        val searchTerms = query.split(',')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
+        val searchTerms = if (query.isEmpty()) {
+            emptyList()
+        } else {
+            query.split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+        }
 
-        val base = snap.torrents.values.filter { t ->
-            t.matchesGroup(group) &&
-                (cat == null || t.category == cat) &&
-                (tag == null || t.tags.contains(tag)) &&
-                (searchTerms.isEmpty() || searchTerms.any { term ->
-                    t.name.lowercase().contains(term) ||
-                        t.category.lowercase().contains(term) ||
-                        t.tags.any { it.lowercase().contains(term) } ||
-                        t.tracker.lowercase().contains(term)
-                })
+        val base = ArrayList<TorrentItem>(torrentsMap.size)
+        for (t in torrentsMap.values) {
+            if (!t.matchesGroup(group)) continue
+            if (cat != null && t.category != cat) continue
+            if (tag != null && !t.tags.contains(tag)) continue
+            if (searchTerms.isNotEmpty()) {
+                var anyTermMatches = false
+                for (i in 0 until searchTerms.size) {
+                    val term = searchTerms[i]
+                    if (t.name.contains(term, ignoreCase = true) ||
+                        t.category.contains(term, ignoreCase = true) ||
+                        t.tracker.contains(term, ignoreCase = true) ||
+                        t.tags.any { it.contains(term, ignoreCase = true) }
+                    ) {
+                        anyTermMatches = true
+                        break
+                    }
+                }
+                if (!anyTermMatches) continue
+            }
+            base.add(t)
         }
 
         val comparator = when (sort) {
@@ -205,8 +244,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             TorrentSortField.PRIORITY -> compareBy { if (it.priority <= 0) Int.MAX_VALUE else it.priority }
         }
 
-        if (asc) base.sortedWith(comparator) else base.sortedWith(comparator.reversed())
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        if (base.size > 1) {
+            base.sortWith(if (asc) comparator else comparator.reversed())
+        }
+        base as List<TorrentItem>
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
         viewModelScope.launch {
@@ -610,9 +655,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Deep Inspector
+    // Deep Inspector (parallel fetch + active-tab targeted live polling!)
     fun openInspector(hash: String) {
         _inspectedHash.value = hash
+        _inspectorActiveTab.value = 0
         refreshInspector(hash, showLoading = true)
         inspectorPollJob?.cancel()
         inspectorPollJob = viewModelScope.launch {
@@ -620,7 +666,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val intervalMs = settings.value.foregroundPollIntervalMs.coerceAtLeast(1500L)
                 delay(intervalMs)
                 if (_inspectedHash.value != hash) break
-                refreshInspectorLive(hash)
+                refreshInspectorLive(hash, _inspectorActiveTab.value)
+            }
+        }
+    }
+
+    fun setInspectorActiveTab(tab: Int) {
+        if (_inspectorActiveTab.value == tab) return
+        _inspectorActiveTab.value = tab
+        val hash = _inspectedHash.value ?: return
+        if (tab > 0) {
+            viewModelScope.launch {
+                refreshInspectorLive(hash, tab)
             }
         }
     }
@@ -638,21 +695,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _inspectorState.value = _inspectorState.value.copy(hash = hash, isLoading = true, error = null)
             }
             runCatching {
-                val files = qbitRepo.getFiles(hash)
-                val trackers = qbitRepo.getTrackers(hash)
-                val peers = qbitRepo.getPeers(hash)
-                val props = qbitRepo.getProperties(hash)
-                val pieces = runCatching { qbitRepo.getPieceStates(hash) }.getOrDefault(emptyList())
-                if (_inspectedHash.value == hash) {
-                    _inspectorState.value = InspectorState(
+                coroutineScope {
+                    val filesDef = async { qbitRepo.getFiles(hash) }
+                    val trackersDef = async { qbitRepo.getTrackers(hash) }
+                    val peersDef = async { qbitRepo.getPeers(hash) }
+                    val propsDef = async { qbitRepo.getProperties(hash) }
+                    val piecesDef = async { runCatching { qbitRepo.getPieceStates(hash) }.getOrDefault(emptyList()) }
+
+                    InspectorState(
                         hash = hash,
                         isLoading = false,
-                        files = files,
-                        trackers = trackers,
-                        peers = peers,
-                        properties = props,
-                        pieceStates = pieces
+                        files = filesDef.await(),
+                        trackers = trackersDef.await(),
+                        peers = peersDef.await(),
+                        properties = propsDef.await(),
+                        pieceStates = piecesDef.await()
                     )
+                }
+            }.onSuccess { loaded ->
+                if (_inspectedHash.value == hash) {
+                    _inspectorState.value = loaded
                 }
             }.onFailure { e ->
                 if (_inspectedHash.value == hash) {
@@ -665,22 +727,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun refreshInspectorLive(hash: String) {
+    private suspend fun refreshInspectorLive(hash: String, activeTab: Int) {
+        // Tab 0 (Overview) is already fed live by sync/maindata every poll tick — zero extra requests needed!
+        if (activeTab == 0) return
         runCatching {
-            val peers = qbitRepo.getPeers(hash)
-            val files = qbitRepo.getFiles(hash)
-            val trackers = qbitRepo.getTrackers(hash)
-            val props = qbitRepo.getProperties(hash)
-            if (_inspectedHash.value == hash) {
-                _inspectorState.value = _inspectorState.value.copy(
-                    hash = hash,
-                    isLoading = false,
-                    peers = peers,
-                    files = files,
-                    trackers = trackers,
-                    properties = props,
-                    error = null
-                )
+            when (activeTab) {
+                1 -> {
+                    val files = qbitRepo.getFiles(hash)
+                    if (_inspectedHash.value == hash) {
+                        _inspectorState.value = _inspectorState.value.copy(hash = hash, isLoading = false, files = files, error = null)
+                    }
+                }
+                2 -> {
+                    val trackers = qbitRepo.getTrackers(hash)
+                    if (_inspectedHash.value == hash) {
+                        _inspectorState.value = _inspectorState.value.copy(hash = hash, isLoading = false, trackers = trackers, error = null)
+                    }
+                }
+                3 -> {
+                    val peers = qbitRepo.getPeers(hash)
+                    if (_inspectedHash.value == hash) {
+                        _inspectorState.value = _inspectorState.value.copy(hash = hash, isLoading = false, peers = peers, error = null)
+                    }
+                }
+                4 -> coroutineScope {
+                    val propsDef = async { qbitRepo.getProperties(hash) }
+                    val piecesDef = async { runCatching { qbitRepo.getPieceStates(hash) }.getOrDefault(_inspectorState.value.pieceStates) }
+                    val props = propsDef.await()
+                    val pieces = piecesDef.await()
+                    if (_inspectedHash.value == hash) {
+                        _inspectorState.value = _inspectorState.value.copy(
+                            hash = hash,
+                            isLoading = false,
+                            properties = props,
+                            pieceStates = pieces,
+                            error = null
+                        )
+                    }
+                }
             }
         }
     }

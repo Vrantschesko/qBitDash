@@ -36,6 +36,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -152,7 +153,11 @@ fun SearchAndRssScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 80.dp)
                     ) {
-                        items(searchResults) { item ->
+                        items(
+                            items = searchResults,
+                            key = { "${it.fileUrl}-${it.fileName}" },
+                            contentType = { "search-result" }
+                        ) { item ->
                             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                                 Row(
                                     modifier = Modifier.padding(14.dp).fillMaxWidth(),
@@ -212,7 +217,7 @@ fun SearchAndRssScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 80.dp)
                     ) {
-                        items(rssArticles, key = { it.id }) { art ->
+                        items(rssArticles, key = { it.id }, contentType = { "rss-article" }) { art ->
                             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                                 Row(
                                     modifier = Modifier.padding(14.dp).fillMaxWidth(),
@@ -235,21 +240,34 @@ fun SearchAndRssScreen(
                 }
 
                 2 -> {
-                    val logTerms = remember(logSearchQuery) {
-                        logSearchQuery.trim().lowercase().split(',')
-                            .map { it.trim() }
-                            .filter { it.isNotEmpty() }
+                    val formattedLogs = remember(logs, use24HourClock) {
+                        logs.map { entry ->
+                            FormattedLogRow(
+                                entry = entry,
+                                timestampText = FormatUtils.formatLogTimestamp(entry.timestamp, use24HourClock),
+                                levelLabel = logTypeLabel(entry.type)
+                            )
+                        }
                     }
-                    val filteredLogs = remember(logs, logTerms, use24HourClock) {
-                        if (logTerms.isEmpty()) {
-                            logs
+                    val logTerms = remember(logSearchQuery) {
+                        val trimmed = logSearchQuery.trim()
+                        if (trimmed.isEmpty()) {
+                            emptyList()
                         } else {
-                            logs.filter { entry ->
-                                val tsText = FormatUtils.formatLogTimestamp(entry.timestamp, use24HourClock).lowercase()
-                                val typeText = logTypeLabel(entry.type).lowercase()
-                                val msgText = entry.message.lowercase()
+                            trimmed.split(',')
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                        }
+                    }
+                    val filteredLogs = remember(formattedLogs, logTerms) {
+                        if (logTerms.isEmpty()) {
+                            formattedLogs
+                        } else {
+                            formattedLogs.filter { row ->
                                 logTerms.any { term ->
-                                    msgText.contains(term) || tsText.contains(term) || typeText.contains(term)
+                                    row.entry.message.contains(term, ignoreCase = true) ||
+                                        row.timestampText.contains(term, ignoreCase = true) ||
+                                        row.levelLabel.contains(term, ignoreCase = true)
                                 }
                             }
                         }
@@ -287,9 +305,10 @@ fun SearchAndRssScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(top = 4.dp, bottom = 80.dp)
                             ) {
-                                items(filteredLogs, key = { it.id }) { entry ->
-                                    val tsFormatted = FormatUtils.formatLogTimestamp(entry.timestamp, use24HourClock)
-                                    val levelLabel = logTypeLabel(entry.type)
+                                items(filteredLogs, key = { it.entry.id }, contentType = { "log-row" }) { row ->
+                                    val entry = row.entry
+                                    val tsFormatted = row.timestampText
+                                    val levelLabel = row.levelLabel
                                     val levelColor = when (entry.type) {
                                         8 -> MaterialTheme.colorScheme.error
                                         4 -> MaterialTheme.colorScheme.tertiary
@@ -337,6 +356,13 @@ fun SearchAndRssScreen(
         }
     }
 }
+
+@Immutable
+private data class FormattedLogRow(
+    val entry: LogEntry,
+    val timestampText: String,
+    val levelLabel: String
+)
 
 private fun logTypeLabel(type: Int): String = when (type) {
     8 -> "CRITICAL"

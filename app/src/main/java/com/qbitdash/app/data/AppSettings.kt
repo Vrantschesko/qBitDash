@@ -1,6 +1,8 @@
 package com.qbitdash.app.data
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -12,11 +14,17 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.qbitdash.app.model.ServerProfile
 import com.qbitdash.app.model.TorrentStateGroup
 import com.qbitdash.app.util.SecretCrypto
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.enums.enumEntries
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "qbitdash_settings")
 
@@ -103,6 +111,7 @@ enum class GraphLineThickness(val label: String, val strokePx: Float) {
     BOLD("Bold", 6.5f)
 }
 
+@Immutable
 data class AppSettings(
     val hasCompletedSetup: Boolean = false,
     val servers: List<ServerProfile> = emptyList(),
@@ -237,7 +246,28 @@ data class AppSettings(
     }
 }
 
+@Stable
 class SettingsRepository(private val context: Context) {
+
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @Volatile
+    private var cachedSnapshot: AppSettings? = null
+
+    @Volatile
+    private var cachedServersRawJson: String? = null
+
+    @Volatile
+    private var cachedServersList: List<ServerProfile> = emptyList()
+
+    private fun decodeServersCached(raw: String?): List<ServerProfile> {
+        if (raw.isNullOrBlank()) return emptyList()
+        if (raw == cachedServersRawJson) return cachedServersList
+        val parsed = parseServersJson(raw)
+        cachedServersRawJson = raw
+        cachedServersList = parsed
+        return parsed
+    }
 
     private object Keys {
         val HAS_COMPLETED_SETUP = booleanPreferencesKey("has_completed_setup")
@@ -350,7 +380,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
-        val servers = parseServersJson(prefs[Keys.SERVERS_JSON])
+        val servers = decodeServersCached(prefs[Keys.SERVERS_JSON])
         AppSettings(
             hasCompletedSetup = prefs[Keys.HAS_COMPLETED_SETUP] ?: false,
             servers = servers,
@@ -458,10 +488,19 @@ class SettingsRepository(private val context: Context) {
             altSpeedEmoji = prefs[Keys.ALT_SPEED_EMOJI] ?: "🐢",
             normalSpeedEmoji = prefs[Keys.NORMAL_SPEED_EMOJI] ?: "⚡",
             showSessionTransferTotals = prefs[Keys.SHOW_SESSION_TOTALS] ?: false
-        )
+        ).also { cachedSnapshot = it }
+    }.distinctUntilChanged()
+
+    init {
+        repoScope.launch {
+            runCatching {
+                settingsFlow.collect { cachedSnapshot = it }
+            }
+        }
     }
 
-    suspend fun getSnapshot(): AppSettings = settingsFlow.first()
+    suspend fun getSnapshot(): AppSettings =
+        cachedSnapshot ?: settingsFlow.first().also { cachedSnapshot = it }
 
     /**
      * Automatically re-saves any legacy plaintext server passwords / custom header values
@@ -500,9 +539,13 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun saveFullSettings(s: AppSettings) {
+        cachedSnapshot = s
+        val encodedServers = encodeServersJson(s.servers)
+        cachedServersRawJson = encodedServers
+        cachedServersList = s.servers
         context.dataStore.edit { prefs ->
             prefs[Keys.HAS_COMPLETED_SETUP] = s.hasCompletedSetup
-            prefs[Keys.SERVERS_JSON] = encodeServersJson(s.servers)
+            prefs[Keys.SERVERS_JSON] = encodedServers
             prefs[Keys.ACTIVE_SERVER_ID] = s.activeServerId
 
             prefs[Keys.BG_SERVICE_ENABLED] = s.backgroundServiceEnabled
@@ -748,7 +791,12 @@ class SettingsRepository(private val context: Context) {
     companion object {
         private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T {
             if (raw.isNullOrBlank()) return default
-            return enumValues<T>().firstOrNull { it.name == raw } ?: default
+            val entries = enumEntries<T>()
+            for (i in 0 until entries.size) {
+                val entry = entries[i]
+                if (entry.name == raw) return entry
+            }
+            return default
         }
 
         fun encodeServersJson(servers: List<ServerProfile>): String {

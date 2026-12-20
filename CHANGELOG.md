@@ -1,5 +1,19 @@
 # qBitDash Changelog
 
+## v1.5.12 (2026-12-20)
+**Version Code:** 42 | **APK:** `qBitDash-v1.5.12-universal.apk`
+**SHA-256:** `a43b0d2be5132d1e71497edc16ad27136dddcddfe6b8b7bb13871956b7ca9d6b`
+
+### Improvements
+- **Major Performance Overhaul:**
+  - Cached Android Keystore keys, decrypted server credentials, and settings snapshots in memory to eliminate repeated hardware Keystore IPC and JSON re-parsing on every poll tick.
+  - Added instant optimistic UI updates for torrent actions (Pause, Resume, Force Start, Delete, Alt Speed, limits, categories, tags, rename, move, and behavior flags).
+  - Switched multi-PC fleet overview polling to differential sync with a shared HTTP connection pool and avoided redundant back-to-back active server polling.
+  - Parallelized all 5 Torrent Inspector endpoints and switched live inspector polling to update only the active tab.
+  - Offloaded torrent filtering, sorting, and single-pass status group counting onto background threads, with `@Immutable`/`@Stable` model annotations, `LazyColumn` slot reuse, and flattened card layouts for smoother scrolling.
+  - Reused `Canvas` `Path` buffers and cached dash effects in live speed graphs, downsampled large piece maps, and replaced slow `String.format` / `SimpleDateFormat` allocations with fast arithmetic and cached formatters.
+  - Added ART baseline profile installation (`profileinstaller`) and unlocked broader R8 optimization.
+
 ## v1.5.11 (2026-12-13)
 **Version Code:** 41 | **APK:** `qBitDash-v1.5.11-universal.apk`
 **SHA-256:** `11d313801ba2b8c5844894fb2df5752602a6b4942447000d06c8ed5a85ce4646`

@@ -1,7 +1,9 @@
 package com.qbitdash.app.model
 
+import androidx.compose.runtime.Immutable
 import java.util.UUID
 
+@Immutable
 data class ServerProfile(
     val id: String = UUID.randomUUID().toString(),
     val name: String = "My Home PC",
@@ -61,6 +63,7 @@ enum class TorrentStateGroup(val label: String) {
     ERROR("Errored")
 }
 
+@Immutable
 data class TorrentItem(
     val hash: String,
     val name: String = "",
@@ -108,24 +111,35 @@ data class TorrentItem(
             state.startsWith("stopped", ignoreCase = true)
 
     val isDownloadingPhase: Boolean
-        get() = state in setOf(
+        get() = when (state) {
             "downloading", "metaDL", "forcedMetaDL", "forcedDL",
-            "stalledDL", "queuedDL", "checkingDL", "allocating"
-        )
+            "stalledDL", "queuedDL", "checkingDL", "allocating" -> true
+            else -> false
+        }
 
     val isSeedingPhase: Boolean
-        get() = state in setOf(
-            "uploading", "forcedUP", "stalledUP", "queuedUP", "checkingUP"
-        )
+        get() = when (state) {
+            "uploading", "forcedUP", "stalledUP", "queuedUP", "checkingUP" -> true
+            else -> false
+        }
 
     val isErrored: Boolean
-        get() = state in setOf("error", "missingFiles", "unknown")
+        get() = when (state) {
+            "error", "missingFiles", "unknown" -> true
+            else -> false
+        }
 
     val isCheckingOrMoving: Boolean
-        get() = state in setOf("checkingDL", "checkingUP", "checkingResumeData", "moving", "allocating")
+        get() = when (state) {
+            "checkingDL", "checkingUP", "checkingResumeData", "moving", "allocating" -> true
+            else -> false
+        }
 
     val isActiveTransfer: Boolean
-        get() = dlspeed > 0L || upspeed > 0L || state in setOf("downloading", "uploading", "forcedDL", "forcedUP", "metaDL")
+        get() = dlspeed > 0L || upspeed > 0L || when (state) {
+            "downloading", "uploading", "forcedDL", "forcedUP", "metaDL" -> true
+            else -> false
+        }
 
     fun matchesGroup(group: TorrentStateGroup): Boolean = when (group) {
         TorrentStateGroup.ALL -> true
@@ -161,11 +175,13 @@ data class TorrentItem(
     }
 }
 
+@Immutable
 data class CategoryInfo(
     val name: String,
     val savePath: String = ""
 )
 
+@Immutable
 data class ServerState(
     val dlInfoSpeed: Long = 0L,
     val upInfoSpeed: Long = 0L,
@@ -187,12 +203,14 @@ data class ServerState(
     val refreshIntervalMs: Int = 1500
 )
 
+@Immutable
 data class SpeedSample(
     val timestampMs: Long,
     val dlSpeed: Long,
     val upSpeed: Long
 )
 
+@Immutable
 data class MainDataSnapshot(
     val rid: Int = 0,
     val torrents: Map<String, TorrentItem> = emptyMap(),
@@ -210,6 +228,7 @@ data class MainDataSnapshot(
     val speedHistory: List<SpeedSample> = emptyList()
 )
 
+@Immutable
 data class TorrentFileItem(
     val index: Int,
     val name: String,
@@ -220,6 +239,7 @@ data class TorrentFileItem(
     val availability: Double = 0.0
 )
 
+@Immutable
 data class TrackerItem(
     val url: String,
     val status: Int, // 0 Disabled, 1 Not contacted, 2 Working, 3 Updating, 4 Not working
@@ -240,6 +260,7 @@ data class TrackerItem(
     }
 }
 
+@Immutable
 data class PeerItem(
     val key: String,
     val ip: String,
@@ -255,6 +276,7 @@ data class PeerItem(
     val flags: String
 )
 
+@Immutable
 data class TorrentProperties(
     val savePath: String = "",
     val creationDate: Long = 0L,
@@ -279,6 +301,7 @@ data class TorrentProperties(
     val piecesNum: Int = 0
 )
 
+@Immutable
 data class LogEntry(
     val id: Int,
     val message: String,
@@ -286,6 +309,7 @@ data class LogEntry(
     val type: Int // 1 Normal, 2 Info, 4 Warning, 8 Critical
 )
 
+@Immutable
 data class SearchPluginItem(
     val name: String,
     val fullName: String,
@@ -294,6 +318,7 @@ data class SearchPluginItem(
     val url: String
 )
 
+@Immutable
 data class SearchResultItem(
     val fileName: String,
     val fileUrl: String,
@@ -304,6 +329,7 @@ data class SearchResultItem(
     val descrLink: String
 )
 
+@Immutable
 data class RssArticleItem(
     val id: String,
     val feedName: String,
@@ -314,6 +340,7 @@ data class RssArticleItem(
     val isRead: Boolean
 )
 
+@Immutable
 data class RemoteQbitPreferences(
     val savePath: String = "",
     val tempPathEnabled: Boolean = false,
@@ -383,6 +410,7 @@ data class AddTorrentRequest(
     val seedingTimeLimitMinutes: Int? = null
 )
 
+@Immutable
 data class DiagnosticStepResult(
     val title: String,
     val passed: Boolean,
@@ -390,6 +418,7 @@ data class DiagnosticStepResult(
     val fixHint: String? = null
 )
 
+@Immutable
 data class ConnectionDiagnosticsReport(
     val overallSuccess: Boolean,
     val steps: List<DiagnosticStepResult>,
@@ -398,6 +427,7 @@ data class ConnectionDiagnosticsReport(
     val usedFallbackUrl: Boolean = false
 )
 
+@Immutable
 data class QbitBuildInfo(
     val qt: String = "",
     val libtorrent: String = "",
@@ -407,6 +437,7 @@ data class QbitBuildInfo(
     val bitness: Int = 64
 )
 
+@Immutable
 data class ComputerOverview(
     val profile: ServerProfile,
     val isOnline: Boolean = false,

@@ -64,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -102,6 +103,7 @@ fun TorrentInspectorSheet(
     repo: QbitRepository,
     onDismiss: () -> Unit,
     onRefresh: () -> Unit,
+    onSelectedTabChanged: (Int) -> Unit = {},
     onRunAction: (String, suspend () -> Unit) -> Unit,
     onSetFilePriority: (List<Int>, Int) -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
@@ -109,6 +111,10 @@ fun TorrentInspectorSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val clipboard = LocalClipboardManager.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+
+    LaunchedEffect(selectedTab) {
+        onSelectedTabChanged(selectedTab)
+    }
 
     // Dialog states
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -665,7 +671,7 @@ private fun FilesTabContent(
                 )
             }
         }
-        items(files, key = { it.index }) { file ->
+        items(files, key = { it.index }, contentType = { "file" }) { file ->
             var prioMenuOpen by remember { mutableStateOf(false) }
             val prioLabel = when (file.priority) {
                 0 -> "Skipped"
@@ -736,7 +742,7 @@ private fun TrackersTabContent(
                 Text("Add Tracker URL")
             }
         }
-        items(trackers) { tr ->
+        items(trackers, key = { it.url }, contentType = { "tracker" }) { tr ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.padding(12.dp).fillMaxWidth(),
@@ -841,7 +847,7 @@ private fun PeersTabContent(
                 }
             }
         }
-        items(sortedPeers, key = { it.key }) { peer ->
+        items(sortedPeers, key = { it.key }, contentType = { "peer" }) { peer ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.padding(12.dp).fillMaxWidth(),
@@ -898,6 +904,32 @@ private fun PiecesAndInfoTabContent(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (inspector.pieceStates.isNotEmpty()) {
+            // Downsample large piece arrays (e.g. 16,000 pieces) into at most 480 crisp grid cells
+            val displayPieces = remember(inspector.pieceStates) {
+                val raw = inspector.pieceStates
+                val maxCells = 480
+                if (raw.size <= maxCells) {
+                    IntArray(raw.size) { raw[it] }
+                } else {
+                    IntArray(maxCells) { bucket ->
+                        val start = (bucket * raw.size) / maxCells
+                        val end = (((bucket + 1) * raw.size) / maxCells).coerceAtLeast(start + 1).coerceAtMost(raw.size)
+                        var hasDownloading = false
+                        var downloadedCount = 0
+                        for (idx in start until end) {
+                            when (raw[idx]) {
+                                1 -> hasDownloading = true
+                                2 -> downloadedCount++
+                            }
+                        }
+                        when {
+                            hasDownloading -> 1
+                            downloadedCount * 2 >= (end - start) -> 2
+                            else -> 0
+                        }
+                    }
+                }
+            }
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -910,15 +942,15 @@ private fun PiecesAndInfoTabContent(
                             .fillMaxWidth()
                             .height(64.dp)
                     ) {
-                        val pieces = inspector.pieceStates
                         val cols = 40
-                        val rows = ((pieces.size + cols - 1) / cols).coerceAtLeast(1)
+                        val rows = ((displayPieces.size + cols - 1) / cols).coerceAtLeast(1)
                         val cellW = size.width / cols
                         val cellH = size.height / rows
-                        pieces.forEachIndexed { i, st ->
+                        val cellSize = Size((cellW - 1.5f).coerceAtLeast(1f), (cellH - 1.5f).coerceAtLeast(1f))
+                        for (i in displayPieces.indices) {
                             val r = i / cols
                             val c = i % cols
-                            val color: Color = when (st) {
+                            val color: Color = when (displayPieces[i]) {
                                 2 -> downloadedColor
                                 1 -> downloadingColor
                                 else -> missingColor
@@ -926,7 +958,7 @@ private fun PiecesAndInfoTabContent(
                             drawRect(
                                 color = color,
                                 topLeft = Offset(c * cellW, r * cellH),
-                                size = Size((cellW - 1.5f).coerceAtLeast(1f), (cellH - 1.5f).coerceAtLeast(1f))
+                                size = cellSize
                             )
                         }
                     }

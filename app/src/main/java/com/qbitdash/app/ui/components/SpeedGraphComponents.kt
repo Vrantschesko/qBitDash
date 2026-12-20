@@ -138,6 +138,52 @@ fun resolveSpeedColors(settings: AppSettings): Pair<Color, Color> {
     }
 }
 
+private val TICK_FRACTIONS_5 = floatArrayOf(1f, 0.75f, 0.5f, 0.25f, 0f)
+private val TICK_FRACTIONS_3 = floatArrayOf(1f, 0.5f, 0f)
+private val X_GRID_FRACTIONS = floatArrayOf(0.25f, 0.5f, 0.75f)
+private val GRID_DASH_EFFECT = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+
+private data class GraphWindowMetrics(
+    val visibleSamples: List<SpeedSample>,
+    val peakUp: Long,
+    val peakDl: Long,
+    val avgUp: Long,
+    val avgDl: Long,
+    val currentUp: Long,
+    val currentDl: Long
+)
+
+private fun computeGraphWindowMetrics(samples: List<SpeedSample>, historySize: Int): GraphWindowMetrics {
+    if (samples.isEmpty()) {
+        return GraphWindowMetrics(emptyList(), 0L, 0L, 0L, 0L, 0L, 0L)
+    }
+    val window = historySize.coerceIn(20, 300)
+    val startIdx = (samples.size - window).coerceAtLeast(0)
+    val slice = if (startIdx == 0) samples else samples.subList(startIdx, samples.size)
+    var peakUp = 0L
+    var peakDl = 0L
+    var sumUp = 0L
+    var sumDl = 0L
+    val count = slice.size
+    for (i in 0 until count) {
+        val s = slice[i]
+        if (s.upSpeed > peakUp) peakUp = s.upSpeed
+        if (s.dlSpeed > peakDl) peakDl = s.dlSpeed
+        sumUp += s.upSpeed
+        sumDl += s.dlSpeed
+    }
+    val last = slice[count - 1]
+    return GraphWindowMetrics(
+        visibleSamples = slice,
+        peakUp = peakUp,
+        peakDl = peakDl,
+        avgUp = sumUp / count,
+        avgDl = sumDl / count,
+        currentUp = last.upSpeed,
+        currentDl = last.dlSpeed
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InteractiveSpeedGraph(
@@ -150,25 +196,38 @@ fun InteractiveSpeedGraph(
     modifier: Modifier = Modifier
 ) {
     val (dlColor, ulColor) = resolveSpeedColors(settings)
-    val visibleSamples = samples.takeLast(settings.speedGraphHistorySize.coerceIn(20, 300))
-    val peakUp = visibleSamples.maxOfOrNull { it.upSpeed } ?: 0L
-    val peakDl = visibleSamples.maxOfOrNull { it.dlSpeed } ?: 0L
-    val avgUp = if (visibleSamples.isNotEmpty()) visibleSamples.sumOf { it.upSpeed } / visibleSamples.size else 0L
-    val avgDl = if (visibleSamples.isNotEmpty()) visibleSamples.sumOf { it.dlSpeed } / visibleSamples.size else 0L
+    val metrics = remember(samples, settings.speedGraphHistorySize) {
+        computeGraphWindowMetrics(samples, settings.speedGraphHistorySize)
+    }
+    val visibleSamples = metrics.visibleSamples
+    val peakUp = metrics.peakUp
+    val peakDl = metrics.peakDl
+    val avgUp = metrics.avgUp
+    val avgDl = metrics.avgDl
     val rawMaxSpeed = maxOf(
         if (settings.graphShowDownloadLine) peakDl else 0L,
         if (settings.graphShowUploadLine) peakUp else 0L
     ).coerceAtLeast(1024L)
-    val maxSpeed = if (settings.graphShowYAxisScale) {
-        computeNiceScaleMax(rawMaxSpeed, settings.useBinaryUnits, settings.showSpeedInBits)
-    } else {
-        rawMaxSpeed
+    val maxSpeed = remember(rawMaxSpeed, settings.graphShowYAxisScale, settings.useBinaryUnits, settings.showSpeedInBits) {
+        if (settings.graphShowYAxisScale) {
+            computeNiceScaleMax(rawMaxSpeed, settings.useBinaryUnits, settings.showSpeedInBits)
+        } else {
+            rawMaxSpeed
+        }
     }
     val useFiveTicks = fillMaxHeight || height >= 110.dp
-    val tickFractions = if (useFiveTicks) {
-        listOf(1f, 0.75f, 0.5f, 0.25f, 0f)
-    } else {
-        listOf(1f, 0.5f, 0f)
+    val tickFractions = if (useFiveTicks) TICK_FRACTIONS_5 else TICK_FRACTIONS_3
+
+    val ulLinePath = remember { Path() }
+    val ulFillPath = remember { Path() }
+    val dlLinePath = remember { Path() }
+    val dlFillPath = remember { Path() }
+    val lineStroke = remember(settings.graphLineThickness) {
+        Stroke(
+            width = settings.graphLineThickness.strokePx,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        )
     }
 
     val gridColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f)
@@ -296,7 +355,8 @@ fun InteractiveSpeedGraph(
                     verticalArrangement = Arrangement.SpaceBetween,
                     horizontalAlignment = Alignment.End
                 ) {
-                    tickFractions.forEach { frac ->
+                    for (i in tickFractions.indices) {
+                        val frac = tickFractions[i]
                         val tickBytes = (maxSpeed * frac).toLong()
                         Text(
                             text = formatScaleTick(tickBytes, maxSpeed, settings.useBinaryUnits, settings.showSpeedInBits),
@@ -325,73 +385,74 @@ fun InteractiveSpeedGraph(
                     val usableH = (h - topPad - bottomPad).coerceAtLeast(4f)
 
                     if (settings.graphShowGridAndScale || settings.graphShowYAxisScale) {
-                        val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
-                        tickFractions.forEach { frac ->
+                        for (i in tickFractions.indices) {
+                            val frac = tickFractions[i]
                             val y = topPad + usableH * (1f - frac)
                             drawLine(
                                 color = gridColor,
                                 start = Offset(0f, y),
                                 end = Offset(plotW, y),
                                 strokeWidth = 1.2f,
-                                pathEffect = if (frac == 0f) null else dash
+                                pathEffect = if (frac == 0f) null else GRID_DASH_EFFECT
                             )
                         }
                         if (settings.graphShowYAxisScale) {
-                            listOf(0.25f, 0.5f, 0.75f).forEach { xFrac ->
-                                val x = plotW * xFrac
+                            val vGridColor = gridColor.copy(alpha = 0.14f)
+                            for (i in X_GRID_FRACTIONS.indices) {
+                                val x = plotW * X_GRID_FRACTIONS[i]
                                 drawLine(
-                                    color = gridColor.copy(alpha = 0.14f),
+                                    color = vGridColor,
                                     start = Offset(x, topPad),
                                     end = Offset(x, topPad + usableH),
                                     strokeWidth = 1f,
-                                    pathEffect = dash
+                                    pathEffect = GRID_DASH_EFFECT
                                 )
                             }
                         }
                     }
 
-                    if (visibleSamples.size < 2) return@Canvas
+                    val count = visibleSamples.size
+                    if (count < 2) return@Canvas
 
-                    val stepX = plotW / (visibleSamples.size - 1).coerceAtLeast(1)
+                    val stepX = plotW / (count - 1).coerceAtLeast(1)
                     val maxF = maxSpeed.toFloat()
+                    val smooth = settings.graphSmoothCurves && count >= 3
 
-                    fun pointsFor(selector: (SpeedSample) -> Long): List<Offset> =
-                        visibleSamples.mapIndexed { idx, s ->
-                            val x = idx * stepX
-                            val ratio = (selector(s).toFloat() / maxF).coerceIn(0f, 1f)
+                    fun drawSeries(
+                        isUpload: Boolean,
+                        linePath: Path,
+                        fillPath: Path,
+                        color: Color
+                    ) {
+                        linePath.rewind()
+                        var prevX = 0f
+                        var prevY = 0f
+                        var firstX = 0f
+                        for (i in 0 until count) {
+                            val sample = visibleSamples[i]
+                            val rawVal = if (isUpload) sample.upSpeed else sample.dlSpeed
+                            val x = i * stepX
+                            val ratio = (rawVal.toFloat() / maxF).coerceIn(0f, 1f)
                             val y = topPad + usableH * (1f - ratio)
-                            Offset(x, y)
+                            if (i == 0) {
+                                firstX = x
+                                linePath.moveTo(x, y)
+                            } else if (!smooth) {
+                                linePath.lineTo(x, y)
+                            } else {
+                                val midX = (prevX + x) * 0.5f
+                                linePath.cubicTo(midX, prevY, midX, y, x, y)
+                            }
+                            prevX = x
+                            prevY = y
                         }
 
-                    fun buildCurvePath(pts: List<Offset>): Path {
-                        val path = Path()
-                        if (pts.isEmpty()) return path
-                        path.moveTo(pts.first().x, pts.first().y)
-                        if (!settings.graphSmoothCurves || pts.size < 3) {
-                            for (i in 1 until pts.size) {
-                                path.lineTo(pts[i].x, pts[i].y)
-                            }
-                        } else {
-                            for (i in 0 until pts.size - 1) {
-                                val p0 = pts[i]
-                                val p1 = pts[i + 1]
-                                val midX = (p0.x + p1.x) / 2f
-                                path.cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
-                            }
-                        }
-                        return path
-                    }
-
-                    fun drawSeries(selector: (SpeedSample) -> Long, color: Color) {
-                        val pts = pointsFor(selector)
-                        val linePath = buildCurvePath(pts)
-                        if (settings.graphFillArea && pts.size >= 2) {
-                            val fillPath = Path().apply {
-                                addPath(linePath)
-                                lineTo(pts.last().x, topPad + usableH)
-                                lineTo(pts.first().x, topPad + usableH)
-                                close()
-                            }
+                        if (settings.graphFillArea) {
+                            fillPath.rewind()
+                            fillPath.addPath(linePath)
+                            fillPath.lineTo(prevX, topPad + usableH)
+                            fillPath.lineTo(firstX, topPad + usableH)
+                            fillPath.close()
                             drawPath(
                                 path = fillPath,
                                 brush = Brush.verticalGradient(
@@ -404,24 +465,20 @@ fun InteractiveSpeedGraph(
                         drawPath(
                             path = linePath,
                             color = color,
-                            style = Stroke(
-                                width = settings.graphLineThickness.strokePx,
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
-                            )
+                            style = lineStroke
                         )
-                        if (settings.graphShowLatestCallout && pts.isNotEmpty()) {
-                            val newest = pts.last()
+                        if (settings.graphShowLatestCallout) {
+                            val newest = Offset(prevX, prevY)
                             drawCircle(color = dotHaloColor, radius = 6.5f, center = newest)
                             drawCircle(color = color, radius = 4.2f, center = newest)
                         }
                     }
 
                     if (settings.graphShowUploadLine) {
-                        drawSeries({ it.upSpeed }, ulColor)
+                        drawSeries(true, ulLinePath, ulFillPath, ulColor)
                     }
                     if (settings.graphShowDownloadLine) {
-                        drawSeries({ it.dlSpeed }, dlColor)
+                        drawSeries(false, dlLinePath, dlFillPath, dlColor)
                     }
                 }
 
@@ -553,14 +610,17 @@ fun ExpandedSpeedGraphSheet(
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val (dlColor, ulColor) = resolveSpeedColors(settings)
-    val windowSamples = samples.takeLast(settings.speedGraphHistorySize.coerceIn(20, 300))
+    val metrics = remember(samples, settings.speedGraphHistorySize) {
+        computeGraphWindowMetrics(samples, settings.speedGraphHistorySize)
+    }
+    val windowSamples = metrics.visibleSamples
 
-    val currentDl = windowSamples.lastOrNull()?.dlSpeed ?: 0L
-    val currentUp = windowSamples.lastOrNull()?.upSpeed ?: 0L
-    val peakDl = windowSamples.maxOfOrNull { it.dlSpeed } ?: 0L
-    val peakUp = windowSamples.maxOfOrNull { it.upSpeed } ?: 0L
-    val avgDl = if (windowSamples.isNotEmpty()) windowSamples.sumOf { it.dlSpeed } / windowSamples.size else 0L
-    val avgUp = if (windowSamples.isNotEmpty()) windowSamples.sumOf { it.upSpeed } / windowSamples.size else 0L
+    val currentDl = metrics.currentDl
+    val currentUp = metrics.currentUp
+    val peakDl = metrics.peakDl
+    val peakUp = metrics.peakUp
+    val avgDl = metrics.avgDl
+    val avgUp = metrics.avgUp
 
     if (isLandscape) {
         // Capture the Activity's real WindowInsets BEFORE opening the Dialog, because Samsung One UI /

@@ -19,10 +19,15 @@ import com.qbitdash.app.model.TorrentProperties
 import com.qbitdash.app.model.TorrentStateGroup
 import com.qbitdash.app.model.TrackerItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.CookieJar
+import okhttp3.Dispatcher
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -59,6 +64,15 @@ class QbitApiClient {
     private val buildInfoCache = ConcurrentHashMap<String, QbitBuildInfo>()
     private val savePathAndPortCache = ConcurrentHashMap<String, Pair<String, Int>>()
     private val activeBaseUrlCache = ConcurrentHashMap<String, Pair<String, Boolean>>()
+    private val overviewSnapshots = ConcurrentHashMap<String, MainDataSnapshot>()
+
+    fun clearServerSnapshotCache(serverId: String? = null) {
+        if (serverId == null) {
+            overviewSnapshots.clear()
+        } else {
+            overviewSnapshots.remove(serverId)
+        }
+    }
 
     private val cookieJar = object : CookieJar {
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
@@ -83,16 +97,28 @@ class QbitApiClient {
         }
     }
 
+    private val sharedConnectionPool = ConnectionPool(16, 5, TimeUnit.MINUTES)
+    private val sharedDispatcher = Dispatcher().apply {
+        maxRequests = 64
+        maxRequestsPerHost = 16
+    }
+    private val baseHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .cookieJar(cookieJar)
+            .connectionPool(sharedConnectionPool)
+            .dispatcher(sharedDispatcher)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
     private fun getHttpClient(profile: ServerProfile): OkHttpClient {
         val key = "${profile.timeoutSeconds}-${profile.trustSelfSignedSsl}"
         return clientCache.getOrPut(key) {
             val timeout = profile.timeoutSeconds.coerceIn(3, 60).toLong()
-            val builder = OkHttpClient.Builder()
-                .cookieJar(cookieJar)
+            val builder = baseHttpClient.newBuilder()
                 .connectTimeout(timeout, TimeUnit.SECONDS)
                 .readTimeout(timeout, TimeUnit.SECONDS)
                 .writeTimeout(timeout, TimeUnit.SECONDS)
-                .retryOnConnectionFailure(true)
 
             if (profile.trustSelfSignedSsl) {
                 val trustAll = arrayOf<TrustManager>(
@@ -418,13 +444,15 @@ class QbitApiClient {
     }
 
     suspend fun syncMainData(profile: ServerProfile, previous: MainDataSnapshot): MainDataSnapshot {
-        // Fetch version metadata once per profile session
+        // Fetch version metadata once per profile session in parallel
         if (!webApiVersionCache.containsKey(profile.id)) {
             runCatching {
-                val ver = executeAuthenticated(profile, "app/version") { it.trim() }
-                val api = executeAuthenticated(profile, "app/webapiVersion") { it.trim() }
-                appVersionCache[profile.id] = ver
-                webApiVersionCache[profile.id] = api
+                coroutineScope {
+                    val verDeferred = async { executeAuthenticated(profile, "app/version") { it.trim() } }
+                    val apiDeferred = async { executeAuthenticated(profile, "app/webapiVersion") { it.trim() } }
+                    appVersionCache[profile.id] = verDeferred.await()
+                    webApiVersionCache[profile.id] = apiDeferred.await()
+                }
             }
         }
 
@@ -578,8 +606,10 @@ class QbitApiClient {
 
     suspend fun setTorrentSpeedLimits(profile: ServerProfile, hashes: List<String>, dlLimit: Long, upLimit: Long) {
         val joined = hashes.joinToString("|")
-        executeAuthenticated(profile, "torrents/setDownloadLimit", postForm = mapOf("hashes" to joined, "limit" to dlLimit.toString())) { }
-        executeAuthenticated(profile, "torrents/setUploadLimit", postForm = mapOf("hashes" to joined, "limit" to upLimit.toString())) { }
+        coroutineScope {
+            launch { executeAuthenticated(profile, "torrents/setDownloadLimit", postForm = mapOf("hashes" to joined, "limit" to dlLimit.toString())) { } }
+            launch { executeAuthenticated(profile, "torrents/setUploadLimit", postForm = mapOf("hashes" to joined, "limit" to upLimit.toString())) { } }
+        }
     }
 
     suspend fun setShareLimits(profile: ServerProfile, hashes: List<String>, ratioLimit: Double, seedingMinutes: Int) {
@@ -633,8 +663,10 @@ class QbitApiClient {
     }
 
     suspend fun setGlobalSpeedLimits(profile: ServerProfile, dlBytes: Long, upBytes: Long) {
-        executeAuthenticated(profile, "transfer/setDownloadLimit", postForm = mapOf("limit" to dlBytes.toString())) { }
-        executeAuthenticated(profile, "transfer/setUploadLimit", postForm = mapOf("limit" to upBytes.toString())) { }
+        coroutineScope {
+            launch { executeAuthenticated(profile, "transfer/setDownloadLimit", postForm = mapOf("limit" to dlBytes.toString())) { } }
+            launch { executeAuthenticated(profile, "transfer/setUploadLimit", postForm = mapOf("limit" to upBytes.toString())) { } }
+        }
     }
 
     suspend fun createCategory(profile: ServerProfile, name: String, savePath: String) {
@@ -782,32 +814,55 @@ class QbitApiClient {
         previous: ComputerOverview? = null
     ): ComputerOverview {
         val startMs = System.currentTimeMillis()
-        val snap = syncMainData(profile, MainDataSnapshot())
+        val prevSnap = overviewSnapshots[profile.id] ?: MainDataSnapshot()
+        val snap = try {
+            syncMainData(profile, prevSnap).also { overviewSnapshots[profile.id] = it }
+        } catch (e: Throwable) {
+            overviewSnapshots.remove(profile.id)
+            throw e
+        }
         val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
 
-        if (!buildInfoCache.containsKey(profile.id)) {
-            runCatching {
-                val bi = executeAuthenticated(profile, "app/buildInfo") {
-                    MainDataMerger.parseBuildInfo(JSONObject(it))
+        val needBuildInfo = !buildInfoCache.containsKey(profile.id)
+        val needPrefs = !savePathAndPortCache.containsKey(profile.id)
+        if (needBuildInfo || needPrefs) {
+            coroutineScope {
+                if (needBuildInfo) {
+                    launch {
+                        runCatching {
+                            val bi = executeAuthenticated(profile, "app/buildInfo") {
+                                MainDataMerger.parseBuildInfo(JSONObject(it))
+                            }
+                            buildInfoCache[profile.id] = bi
+                        }
+                    }
                 }
-                buildInfoCache[profile.id] = bi
-            }
-        }
-        if (!savePathAndPortCache.containsKey(profile.id)) {
-            runCatching {
-                val rp = getRemotePreferences(profile)
-                savePathAndPortCache[profile.id] = rp.savePath to rp.listenPort
+                if (needPrefs) {
+                    launch {
+                        runCatching {
+                            val rp = getRemotePreferences(profile)
+                            savePathAndPortCache[profile.id] = rp.savePath to rp.listenPort
+                        }
+                    }
+                }
             }
         }
 
         val buildInfo = buildInfoCache[profile.id] ?: previous?.buildInfo ?: QbitBuildInfo()
         val pathAndPort = savePathAndPortCache[profile.id]
-        val list = snap.torrents.values
-        val history = ((previous?.speedHistory ?: emptyList()) + SpeedSample(
-            timestampMs = System.currentTimeMillis(),
-            dlSpeed = snap.serverState.dlInfoSpeed,
-            upSpeed = snap.serverState.upInfoSpeed
-        )).takeLast(40)
+        val summary = MainDataMerger.summarizeTorrentsForOverview(snap.torrents.values)
+        val prevHistory = previous?.speedHistory ?: emptyList()
+        val history = buildList(minOf(prevHistory.size + 1, QbitRepository.MAX_STORED_SPEED_SAMPLES)) {
+            val drop = (prevHistory.size + 1 - QbitRepository.MAX_STORED_SPEED_SAMPLES).coerceAtLeast(0)
+            for (i in drop until prevHistory.size) add(prevHistory[i])
+            add(
+                SpeedSample(
+                    timestampMs = System.currentTimeMillis(),
+                    dlSpeed = snap.serverState.dlInfoSpeed,
+                    upSpeed = snap.serverState.upInfoSpeed
+                )
+            )
+        }
 
         return ComputerOverview(
             profile = profile,
@@ -822,21 +877,19 @@ class QbitApiClient {
             serverState = snap.serverState,
             defaultSavePath = pathAndPort?.first ?: previous?.defaultSavePath ?: "",
             listenPort = pathAndPort?.second ?: previous?.listenPort ?: 0,
-            totalTorrents = list.size,
-            downloadingCount = list.count { it.matchesGroup(TorrentStateGroup.DOWNLOADING) && !it.isPausedOrStopped },
-            seedingCount = list.count { it.matchesGroup(TorrentStateGroup.SEEDING) && !it.isPausedOrStopped },
-            pausedCount = list.count { it.isPausedOrStopped },
-            completedCount = list.count { it.matchesGroup(TorrentStateGroup.COMPLETED) },
-            stalledCount = list.count { it.matchesGroup(TorrentStateGroup.STALLED) },
-            queuedCount = list.count { it.matchesGroup(TorrentStateGroup.QUEUED) },
-            checkingCount = list.count { it.matchesGroup(TorrentStateGroup.CHECKING) },
-            erroredCount = list.count { it.matchesGroup(TorrentStateGroup.ERROR) },
-            totalTorrentsSizeBytes = list.sumOf { it.size },
+            totalTorrents = summary.totalTorrents,
+            downloadingCount = summary.downloadingCount,
+            seedingCount = summary.seedingCount,
+            pausedCount = summary.pausedCount,
+            completedCount = summary.completedCount,
+            stalledCount = summary.stalledCount,
+            queuedCount = summary.queuedCount,
+            checkingCount = summary.checkingCount,
+            erroredCount = summary.erroredCount,
+            totalTorrentsSizeBytes = summary.totalTorrentsSizeBytes,
             categoriesCount = snap.categories.size,
             tagsCount = snap.tags.size,
-            topActiveTorrents = list
-                .sortedByDescending { it.dlspeed + it.upspeed }
-                .take(3),
+            topActiveTorrents = summary.topActiveTorrents,
             speedHistory = history,
             lastCheckedMs = System.currentTimeMillis(),
             lastError = null

@@ -119,11 +119,24 @@ fun ComputersScreen(
 
     val activeId = settings.activeServer?.id
     val servers = settings.servers
-    val onlineOverviews = servers.mapNotNull { overviews[it.id]?.takeIf { ov -> ov.isOnline } }
-    val fleetDlSpeed = onlineOverviews.sumOf { it.serverState.dlInfoSpeed }
-    val fleetUpSpeed = onlineOverviews.sumOf { it.serverState.upInfoSpeed }
-    val fleetFreeDisk = onlineOverviews.sumOf { it.serverState.freeSpaceOnDisk }
-    val fleetTotalTorrents = onlineOverviews.sumOf { it.totalTorrents }
+    val (onlineCount, fleetDlSpeed, fleetUpSpeed, fleetFreeDisk, fleetTotalTorrents) = remember(servers, overviews) {
+        var online = 0
+        var dl = 0L
+        var ul = 0L
+        var disk = 0L
+        var torrentsCount = 0
+        for (i in servers.indices) {
+            val ov = overviews[servers[i].id]
+            if (ov != null && ov.isOnline) {
+                online++
+                dl += ov.serverState.dlInfoSpeed
+                ul += ov.serverState.upInfoSpeed
+                disk += ov.serverState.freeSpaceOnDisk
+                torrentsCount += ov.totalTorrents
+            }
+        }
+        FleetTotals(online, dl, ul, disk, torrentsCount)
+    }
 
     Scaffold(
         topBar = {
@@ -132,7 +145,7 @@ fun ComputersScreen(
                     Column {
                         Text("Paired Computers", fontWeight = FontWeight.Bold)
                         Text(
-                            text = "${onlineOverviews.size} of ${servers.size} online",
+                            text = "$onlineCount of ${servers.size} online",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -165,7 +178,7 @@ fun ComputersScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (servers.isNotEmpty() && settings.showFleetSummaryBanner) {
-                item(key = "fleet-summary") {
+                item(key = "fleet-summary", contentType = "fleet-summary") {
                     ElevatedCard(
                         colors = CardDefaults.elevatedCardColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
@@ -242,7 +255,7 @@ fun ComputersScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "$fleetTotalTorrents total torrents across ${onlineOverviews.size} PC(s)",
+                                    text = "$fleetTotalTorrents total torrents across $onlineCount PC(s)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -257,7 +270,7 @@ fun ComputersScreen(
                 }
             }
 
-            item(key = "hint-caption") {
+            item(key = "hint-caption", contentType = "hint-caption") {
                 Text(
                     text = "Tap any computer below to inspect its full system stats, storage, build info, and start managing its torrents.",
                     style = MaterialTheme.typography.bodySmall,
@@ -266,7 +279,7 @@ fun ComputersScreen(
                 )
             }
 
-            items(servers, key = { it.id }) { profile ->
+            items(servers, key = { it.id }, contentType = { "pc-card" }) { profile ->
                 val ov = overviews[profile.id]
                 val isActive = profile.id == activeId
                 ComputerOverviewCard(
@@ -489,6 +502,14 @@ private fun ComputerOverviewCard(
         }
     }
 }
+
+private data class FleetTotals(
+    val onlineCount: Int,
+    val dlSpeed: Long,
+    val upSpeed: Long,
+    val freeDisk: Long,
+    val totalTorrents: Int
+)
 
 @Composable
 private fun StatusPill(text: String, bg: Color, fg: Color) {

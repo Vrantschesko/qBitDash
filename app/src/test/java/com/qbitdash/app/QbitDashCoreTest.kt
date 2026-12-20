@@ -5,17 +5,20 @@ import com.qbitdash.app.data.BracketStyle
 import com.qbitdash.app.data.DecimalPrecision
 import com.qbitdash.app.data.DemoQbitEngine
 import com.qbitdash.app.data.MainDataMerger
+import com.qbitdash.app.data.QbitRepository
 import com.qbitdash.app.data.SettingsRepository
 import com.qbitdash.app.data.SpeedDisplayOrder
 import com.qbitdash.app.model.AddTorrentRequest
 import com.qbitdash.app.model.MainDataSnapshot
 import com.qbitdash.app.model.ServerProfile
+import com.qbitdash.app.model.TorrentItem
 import com.qbitdash.app.model.TorrentStateGroup
 import com.qbitdash.app.util.FormatUtils
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -223,5 +226,55 @@ class QbitDashCoreTest {
         assertTrue(FormatUtils.isWithinQuietHours(quiet, currentHour = 23))
         assertTrue(FormatUtils.isWithinQuietHours(quiet, currentHour = 3))
         assertFalse(FormatUtils.isWithinQuietHours(quiet, currentHour = 14))
+    }
+
+    @Test
+    fun `mergeMainData preserves collection references on server_state-only ticks and single-pass summaries match`() {
+        val initial = MainDataMerger.mergeMainData(
+            MainDataSnapshot(),
+            JSONObject(
+                """
+                {
+                  "rid": 10,
+                  "full_update": true,
+                  "torrents": {
+                    "h1": { "name": "A", "size": 1000, "dlspeed": 500, "upspeed": 100, "progress": 0.4, "state": "downloading" },
+                    "h2": { "name": "B", "size": 2000, "dlspeed": 0, "upspeed": 5000, "progress": 1.0, "state": "uploading" },
+                    "h3": { "name": "C", "size": 3000, "dlspeed": 0, "upspeed": 0, "progress": 0.2, "state": "stoppedDL" },
+                    "h4": { "name": "D", "size": 4000, "dlspeed": 1200, "upspeed": 800, "progress": 0.8, "state": "forcedDL" }
+                  },
+                  "categories": { "ISO": { "name": "ISO", "savePath": "/iso" } },
+                  "tags": ["fast"]
+                }
+                """.trimIndent()
+            )
+        )
+
+        val serverOnlyTick = MainDataMerger.mergeMainData(
+            initial,
+            JSONObject("""{ "rid": 11, "server_state": { "dl_info_speed": 1700, "up_info_speed": 5900 } }""")
+        )
+        assertSame(initial.torrents, serverOnlyTick.torrents)
+        assertSame(initial.categories, serverOnlyTick.categories)
+        assertSame(initial.tags, serverOnlyTick.tags)
+
+        val groupCounts = MainDataMerger.computeGroupCounts(serverOnlyTick.torrents.values)
+        for (g in TorrentStateGroup.entries) {
+            val expected = serverOnlyTick.torrents.values.count { it.matchesGroup(g) }
+            assertEquals("Mismatch on group $g", expected, groupCounts[g])
+        }
+
+        val summary = MainDataMerger.summarizeTorrentsForOverview(serverOnlyTick.torrents.values)
+        assertEquals(4, summary.totalTorrents)
+        assertEquals(2, summary.downloadingCount)
+        assertEquals(1, summary.seedingCount)
+        assertEquals(1, summary.pausedCount)
+        assertEquals(10_000L, summary.totalTorrentsSizeBytes)
+        assertEquals(listOf("h2", "h4", "h1"), summary.topActiveTorrents.map(TorrentItem::hash))
+
+        assertEquals(2_000L, QbitRepository.computeRetryDelayMs(2_000L, 3))
+        assertEquals(30_000L, QbitRepository.computeRetryDelayMs(2_000L, 4))
+        assertEquals(60_000L, QbitRepository.computeRetryDelayMs(2_000L, 5))
+        assertEquals(300_000L, QbitRepository.computeRetryDelayMs(2_000L, 10))
     }
 }

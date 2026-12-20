@@ -65,7 +65,11 @@ object NotificationHelper {
         }
     }
 
+    @Volatile
+    private var channelsInitialized: Boolean = false
+
     fun ensureChannelsCreated(context: Context) {
+        if (channelsInitialized) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
         val liveChannel = NotificationChannel(
@@ -110,6 +114,7 @@ object NotificationHelper {
         }
 
         nm.createNotificationChannels(listOf(liveChannel, liveHighChannel, offlineChannel, completionChannel))
+        channelsInitialized = true
     }
 
     fun buildLiveTrayNotification(
@@ -153,9 +158,18 @@ object NotificationHelper {
             title = "${turtlePrefix}↓ $dl   •   ↑ $ul"
 
             if (settings.notifShowActiveCounts) {
-                val dlCount = snapshot.torrents.values.count { it.isDownloadingPhase && !it.isPausedOrStopped }
-                val upCount = snapshot.torrents.values.count { it.isSeedingPhase && !it.isPausedOrStopped }
-                val pausedCount = snapshot.torrents.values.count { it.isPausedOrStopped }
+                var dlCount = 0
+                var upCount = 0
+                var pausedCount = 0
+                for (t in snapshot.torrents.values) {
+                    val isPaused = t.isPausedOrStopped
+                    if (isPaused) {
+                        pausedCount++
+                    } else {
+                        if (t.isDownloadingPhase) dlCount++
+                        if (t.isSeedingPhase) upCount++
+                    }
+                }
                 contentLines.add("$dlCount DL • $upCount Seed" + if (pausedCount > 0) " • $pausedCount Paused" else "")
             }
             if (settings.notifShowFreeDiskSpace && snapshot.serverState.freeSpaceOnDisk > 0L) {

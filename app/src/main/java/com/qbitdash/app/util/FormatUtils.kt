@@ -1,5 +1,6 @@
 package com.qbitdash.app.util
 
+import androidx.compose.runtime.Immutable
 import com.qbitdash.app.data.AppSettings
 import com.qbitdash.app.data.BracketStyle
 import com.qbitdash.app.data.DecimalPrecision
@@ -9,9 +10,9 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.ln
-import kotlin.math.pow
+import kotlin.math.roundToLong
 
+@Immutable
 data class ParsedMagnetInfo(
     val rawUri: String,
     val displayName: String?,
@@ -21,14 +22,71 @@ data class ParsedMagnetInfo(
 
 object FormatUtils {
 
+    private val BINARY_SUFFIXES = arrayOf("B", "KiB", "MiB", "GiB", "TiB", "PiB")
+    private val DECIMAL_SUFFIXES = arrayOf("B", "KB", "MB", "GB", "TB", "PB")
+    private val BIT_SUFFIXES = arrayOf("bps", "Kbps", "Mbps", "Gbps")
+
+    private val MAGNET_OR_TORRENT_REGEX = Regex(
+        """(magnet:\?[^\s"'<>]+|https?://[^\s"'<>]+\.torrent(?:\?[^\s"'<>]+)?)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val epoch24Formatter = ThreadLocal<Pair<Locale, SimpleDateFormat>>()
+    private val epoch12Formatter = ThreadLocal<Pair<Locale, SimpleDateFormat>>()
+    private val log24Formatter = ThreadLocal<Pair<Locale, SimpleDateFormat>>()
+    private val log12Formatter = ThreadLocal<Pair<Locale, SimpleDateFormat>>()
+
+    private fun getCachedFormatter(
+        slot: ThreadLocal<Pair<Locale, SimpleDateFormat>>,
+        pattern: String
+    ): SimpleDateFormat {
+        val locale = Locale.getDefault()
+        val cached = slot.get()
+        if (cached != null && cached.first == locale) {
+            return cached.second
+        }
+        val created = SimpleDateFormat(pattern, locale)
+        slot.set(locale to created)
+        return created
+    }
+
+    /**
+     * Zero-Formatter fast decimal formatter matching `String.format(Locale.US, "%.Nf", value)`
+     * without regex format-specifier parsing or vararg array allocations.
+     */
+    private fun formatFixedDecimals(value: Double, decimals: Int): String {
+        if (!value.isFinite() || value <= 0.0) {
+            return when (decimals) {
+                0 -> "0"
+                1 -> "0.0"
+                else -> "0.00"
+            }
+        }
+        return when (decimals) {
+            0 -> value.roundToLong().toString()
+            1 -> {
+                val tenths = (value * 10.0).roundToLong()
+                val whole = tenths / 10L
+                val frac = (tenths % 10L).toInt()
+                "$whole.$frac"
+            }
+            else -> {
+                val hundredths = (value * 100.0).roundToLong()
+                val whole = hundredths / 100L
+                val frac = (hundredths % 100L).toInt()
+                if (frac < 10) "$whole.0$frac" else "$whole.$frac"
+            }
+        }
+    }
+
     private fun formatNumber(value: Double, precision: DecimalPrecision): String = when (precision) {
-        DecimalPrecision.ZERO -> String.format(Locale.US, "%.0f", value)
-        DecimalPrecision.ONE -> String.format(Locale.US, "%.1f", value)
-        DecimalPrecision.TWO -> String.format(Locale.US, "%.2f", value)
+        DecimalPrecision.ZERO -> formatFixedDecimals(value, 0)
+        DecimalPrecision.ONE -> formatFixedDecimals(value, 1)
+        DecimalPrecision.TWO -> formatFixedDecimals(value, 2)
         DecimalPrecision.AUTO -> when {
-            value >= 100 -> String.format(Locale.US, "%.0f", value)
-            value >= 10 -> String.format(Locale.US, "%.1f", value)
-            else -> String.format(Locale.US, "%.2f", value)
+            value >= 100.0 -> formatFixedDecimals(value, 0)
+            value >= 10.0 -> formatFixedDecimals(value, 1)
+            else -> formatFixedDecimals(value, 2)
         }
     }
 
@@ -39,18 +97,17 @@ object FormatUtils {
     ): String {
         if (bytes <= 0L) return "0 B"
         val unit = if (useBinaryUnits) 1024.0 else 1000.0
-        val suffixes = if (useBinaryUnits) {
-            arrayOf("B", "KiB", "MiB", "GiB", "TiB", "PiB")
-        } else {
-            arrayOf("B", "KB", "MB", "GB", "TB", "PB")
+        val suffixes = if (useBinaryUnits) BINARY_SUFFIXES else DECIMAL_SUFFIXES
+        if (bytes < unit.toLong()) return "$bytes B"
+
+        var value = bytes.toDouble()
+        var exp = 0
+        val maxExp = suffixes.lastIndex
+        while (value >= unit && exp < maxExp) {
+            value /= unit
+            exp++
         }
-        val exp = (ln(bytes.toDouble()) / ln(unit)).toInt().coerceIn(0, suffixes.lastIndex)
-        val value = bytes / unit.pow(exp.toDouble())
-        return if (exp == 0) {
-            "$bytes B"
-        } else {
-            "${formatNumber(value, precision)} ${suffixes[exp]}"
-        }
+        return "${formatNumber(value, precision)} ${suffixes[exp]}"
     }
 
     fun formatBytes(bytes: Long, settings: AppSettings): String {
@@ -66,15 +123,17 @@ object FormatUtils {
         precision: DecimalPrecision = DecimalPrecision.AUTO
     ): String {
         if (bytesPerSec <= 0L) return "0 bps"
-        val bits = bytesPerSec * 8.0
-        val suffixes = arrayOf("bps", "Kbps", "Mbps", "Gbps")
-        val exp = (ln(bits) / ln(1000.0)).toInt().coerceIn(0, suffixes.lastIndex)
-        val value = bits / 1000.0.pow(exp.toDouble())
-        return if (exp == 0) {
-            "${bits.toLong()} bps"
-        } else {
-            "${formatNumber(value, precision)} ${suffixes[exp]}"
+        val bitsLong = bytesPerSec * 8L
+        if (bitsLong < 1000L) return "$bitsLong bps"
+
+        var value = bitsLong.toDouble()
+        var exp = 0
+        val maxExp = BIT_SUFFIXES.lastIndex
+        while (value >= 1000.0 && exp < maxExp) {
+            value /= 1000.0
+            exp++
         }
+        return "${formatNumber(value, precision)} ${BIT_SUFFIXES[exp]}"
     }
 
     fun formatSpeed(
@@ -101,30 +160,42 @@ object FormatUtils {
         val order = settings.effectiveSpeedOrder()
         if (bytesPerSec <= 0L) {
             if (settings.hideZeroSpeeds) return "—"
-            val primaryZero = if (order == SpeedDisplayOrder.BITS_ONLY || order == SpeedDisplayOrder.BITS_THEN_BYTES) "0 bps" else "0 B/s"
-            return primaryZero
+            return if (order == SpeedDisplayOrder.BITS_ONLY || order == SpeedDisplayOrder.BITS_THEN_BYTES) "0 bps" else "0 B/s"
         }
 
         val allowDual = !forNotification || settings.showDualSpeedInNotification
         val b: BracketStyle = settings.bracketStyle
         val prec = settings.decimalPrecision
 
-        val bytesText = "${formatBytes(bytesPerSec, settings.useBinaryUnits, prec)}/s"
-        val bitsText = formatBitsPerSec(bytesPerSec, prec)
-
         return when (order) {
-            SpeedDisplayOrder.BYTES_ONLY -> bytesText
-            SpeedDisplayOrder.BITS_ONLY -> bitsText
+            SpeedDisplayOrder.BYTES_ONLY -> "${formatBytes(bytesPerSec, settings.useBinaryUnits, prec)}/s"
+            SpeedDisplayOrder.BITS_ONLY -> formatBitsPerSec(bytesPerSec, prec)
             SpeedDisplayOrder.BYTES_THEN_BITS -> {
-                if (allowDual) "$bytesText ${b.open}$bitsText${b.close}" else bytesText
+                val bytesText = "${formatBytes(bytesPerSec, settings.useBinaryUnits, prec)}/s"
+                if (allowDual) {
+                    val bitsText = formatBitsPerSec(bytesPerSec, prec)
+                    "$bytesText ${b.open}$bitsText${b.close}"
+                } else {
+                    bytesText
+                }
             }
             SpeedDisplayOrder.BITS_THEN_BYTES -> {
-                if (allowDual) "$bitsText ${b.open}$bytesText${b.close}" else bitsText
+                val bitsText = formatBitsPerSec(bytesPerSec, prec)
+                if (allowDual) {
+                    val bytesText = "${formatBytes(bytesPerSec, settings.useBinaryUnits, prec)}/s"
+                    "$bitsText ${b.open}$bytesText${b.close}"
+                } else {
+                    bitsText
+                }
             }
             SpeedDisplayOrder.BINARY_THEN_DECIMAL -> {
                 val bin = "${formatBytes(bytesPerSec, true, prec)}/s"
-                val dec = "${formatBytes(bytesPerSec, false, prec)}/s"
-                if (allowDual) "$bin ${b.open}$dec${b.close}" else bin
+                if (allowDual) {
+                    val dec = "${formatBytes(bytesPerSec, false, prec)}/s"
+                    "$bin ${b.open}$dec${b.close}"
+                } else {
+                    bin
+                }
             }
         }
     }
@@ -132,7 +203,7 @@ object FormatUtils {
     fun formatProgressPercent(progress: Double, showExactDecimals: Boolean): String {
         val pct = (progress * 100.0).coerceIn(0.0, 100.0)
         return if (showExactDecimals && pct < 100.0) {
-            String.format(Locale.US, "%.1f%%", pct)
+            "${formatFixedDecimals(pct, 1)}%"
         } else {
             "${pct.toInt()}%"
         }
@@ -180,22 +251,28 @@ object FormatUtils {
 
     fun formatEpochSeconds(epochSeconds: Long, use24Hour: Boolean = true): String {
         if (epochSeconds <= 0L) return "Never"
-        val pattern = if (use24Hour) "MMM d, yyyy HH:mm" else "MMM d, yyyy h:mm a"
-        val sdf = SimpleDateFormat(pattern, Locale.getDefault())
+        val sdf = if (use24Hour) {
+            getCachedFormatter(epoch24Formatter, "MMM d, yyyy HH:mm")
+        } else {
+            getCachedFormatter(epoch12Formatter, "MMM d, yyyy h:mm a")
+        }
         return sdf.format(Date(epochSeconds * 1000L))
     }
 
     fun formatLogTimestamp(rawTimestamp: Long, use24Hour: Boolean = true): String {
         if (rawTimestamp <= 0L) return ""
         val millis = if (rawTimestamp < 10_000_000_000L) rawTimestamp * 1000L else rawTimestamp
-        val pattern = if (use24Hour) "MMM d, HH:mm:ss" else "MMM d, h:mm:ss a"
-        val sdf = SimpleDateFormat(pattern, Locale.getDefault())
+        val sdf = if (use24Hour) {
+            getCachedFormatter(log24Formatter, "MMM d, HH:mm:ss")
+        } else {
+            getCachedFormatter(log12Formatter, "MMM d, h:mm:ss a")
+        }
         return sdf.format(Date(millis))
     }
 
     fun formatRatio(ratio: Double): String {
         if (ratio < 0) return "∞"
-        return String.format(Locale.US, "%.2f", ratio)
+        return formatFixedDecimals(ratio, 2)
     }
 
     fun extractTrackerHost(url: String): String {
@@ -243,7 +320,6 @@ object FormatUtils {
 
     fun extractMagnetOrTorrentUrlsFromText(text: String?): List<String> {
         if (text.isNullOrBlank()) return emptyList()
-        val regex = Regex("""(magnet:\?[^\s"'<>]+|https?://[^\s"'<>]+\.torrent(?:\?[^\s"'<>]+)?)""", RegexOption.IGNORE_CASE)
-        return regex.findAll(text).map { it.value.trim() }.distinct().toList()
+        return MAGNET_OR_TORRENT_REGEX.findAll(text).map { it.value.trim() }.distinct().toList()
     }
 }

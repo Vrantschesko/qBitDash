@@ -125,6 +125,7 @@ import com.qbitdash.app.util.FormatUtils
 fun DashboardScreen(
     snapshot: MainDataSnapshot,
     torrents: List<TorrentItem>,
+    groupCounts: Map<TorrentStateGroup, Int> = emptyMap(),
     settings: AppSettings,
     isMonitorRunning: Boolean,
     searchQuery: String,
@@ -183,6 +184,64 @@ fun DashboardScreen(
     var pendingGlobalConfirm by remember { mutableStateOf<Pair<String, Boolean>?>(null) } // title to isPause
 
     val activeServer = settings.activeServer
+    val (dlColor, ulColor) = resolveSpeedColors(settings)
+    val inSelectionMode = selectedHashes.isNotEmpty()
+
+    val handleRowTap: (String) -> Unit = remember(inSelectionMode, onToggleSelect, onOpenInspector) {
+        { hash ->
+            if (inSelectionMode) onToggleSelect(hash) else onOpenInspector(hash)
+        }
+    }
+    val handleRowLongPress: (String) -> Unit = remember(settings.hapticFeedbackEnabled, haptics, onToggleSelect) {
+        { hash ->
+            if (settings.hapticFeedbackEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            onToggleSelect(hash)
+        }
+    }
+    val handleQuickPauseResume: (TorrentItem) -> Unit = remember(settings.hapticFeedbackEnabled, haptics, onRunAction, repo) {
+        { t ->
+            if (settings.hapticFeedbackEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            if (t.isPausedOrStopped) {
+                onRunAction("Resumed ${t.name}") { repo.resume(listOf(t.hash)) }
+            } else {
+                onRunAction("Paused ${t.name}") { repo.pause(listOf(t.hash)) }
+            }
+        }
+    }
+    val handleSwipeTrigger: (TorrentItem, SwipeCardAction) -> Unit = remember(
+        settings.confirmBeforeDelete,
+        settings.defaultDeleteFilesWithTorrent,
+        onRunAction,
+        repo
+    ) {
+        { t, action ->
+            when (action) {
+                SwipeCardAction.TOGGLE_PAUSE -> {
+                    if (t.isPausedOrStopped) {
+                        onRunAction("Resumed ${t.name}") { repo.resume(listOf(t.hash)) }
+                    } else {
+                        onRunAction("Paused ${t.name}") { repo.pause(listOf(t.hash)) }
+                    }
+                }
+                SwipeCardAction.FORCE_START -> {
+                    onRunAction("Force started ${t.name}") { repo.setForceStart(listOf(t.hash), true) }
+                }
+                SwipeCardAction.RECHECK -> {
+                    onRunAction("Rechecking ${t.name}") { repo.recheck(listOf(t.hash)) }
+                }
+                SwipeCardAction.DELETE -> {
+                    if (settings.confirmBeforeDelete) {
+                        pendingDeleteHashes = listOf(t.hash)
+                    } else {
+                        onRunAction("Deleted ${t.name}") {
+                            repo.delete(listOf(t.hash), settings.defaultDeleteFilesWithTorrent)
+                        }
+                    }
+                }
+                SwipeCardAction.NONE -> Unit
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -560,10 +619,12 @@ fun DashboardScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Live Speed Header + Expandable Speed Graph
-                item(key = "header-telemetry") {
+                item(key = "header-telemetry", contentType = "header-telemetry") {
                     LiveTelemetryCard(
                         snapshot = snapshot,
                         settings = settings,
+                        dlColor = dlColor,
+                        ulColor = ulColor,
                         onOpenLimitsDialog = { showGlobalLimitsDialog = true },
                         onExpandGraph = { showExpandedGraph = true }
                     )
@@ -573,7 +634,7 @@ fun DashboardScreen(
                 val showCatRow = settings.showCategoryAndTagFilterBar &&
                     (snapshot.categories.isNotEmpty() || snapshot.tags.isNotEmpty())
                 if (settings.showStatusAndSortBar || showCatRow) {
-                    item(key = "filter-strip") {
+                    item(key = "filter-strip", contentType = "filter-strip") {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (settings.showStatusAndSortBar) {
                                 Row(
@@ -587,7 +648,8 @@ fun DashboardScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         TorrentStateGroup.entries.forEach { group ->
-                                            val count = snapshot.torrents.values.count { it.matchesGroup(group) }
+                                            val count = groupCounts[group]
+                                                ?: if (group == TorrentStateGroup.ALL) snapshot.torrents.size else 0
                                             if (group == TorrentStateGroup.ALL || group == selectedGroup || count > 0) {
                                                 FilterChip(
                                                     selected = selectedGroup == group,
@@ -655,7 +717,7 @@ fun DashboardScreen(
                 }
 
                 if (torrents.isEmpty()) {
-                    item(key = "empty-state") {
+                    item(key = "empty-state", contentType = "empty-state") {
                         OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                             Column(
                                 modifier = Modifier
@@ -682,60 +744,24 @@ fun DashboardScreen(
                         }
                     }
                 } else {
-                    items(torrents, key = { it.hash }) { torrent ->
-                        val isSelected = selectedHashes.contains(torrent.hash)
+                    items(
+                        items = torrents,
+                        key = { it.hash },
+                        contentType = { "torrent" }
+                    ) { torrent ->
+                        val isSelected = inSelectionMode && selectedHashes.contains(torrent.hash)
                         TorrentRowWrapper(
                             torrent = torrent,
                             settings = settings,
+                            dlColor = dlColor,
+                            ulColor = ulColor,
                             isSelected = isSelected,
-                            inSelectionMode = selectedHashes.isNotEmpty(),
+                            inSelectionMode = inSelectionMode,
                             swipeAllowed = swipeAllowed,
-                            onTap = {
-                                if (selectedHashes.isNotEmpty()) {
-                                    onToggleSelect(torrent.hash)
-                                } else {
-                                    onOpenInspector(torrent.hash)
-                                }
-                            },
-                            onLongPress = {
-                                if (settings.hapticFeedbackEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onToggleSelect(torrent.hash)
-                            },
-                            onQuickPauseResume = {
-                                if (settings.hapticFeedbackEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (torrent.isPausedOrStopped) {
-                                    onRunAction("Resumed ${torrent.name}") { repo.resume(listOf(torrent.hash)) }
-                                } else {
-                                    onRunAction("Paused ${torrent.name}") { repo.pause(listOf(torrent.hash)) }
-                                }
-                            },
-                            onSwipeTrigger = { action ->
-                                when (action) {
-                                    SwipeCardAction.TOGGLE_PAUSE -> {
-                                        if (torrent.isPausedOrStopped) {
-                                            onRunAction("Resumed ${torrent.name}") { repo.resume(listOf(torrent.hash)) }
-                                        } else {
-                                            onRunAction("Paused ${torrent.name}") { repo.pause(listOf(torrent.hash)) }
-                                        }
-                                    }
-                                    SwipeCardAction.FORCE_START -> {
-                                        onRunAction("Force started ${torrent.name}") { repo.setForceStart(listOf(torrent.hash), true) }
-                                    }
-                                    SwipeCardAction.RECHECK -> {
-                                        onRunAction("Rechecking ${torrent.name}") { repo.recheck(listOf(torrent.hash)) }
-                                    }
-                                    SwipeCardAction.DELETE -> {
-                                        if (settings.confirmBeforeDelete) {
-                                            pendingDeleteHashes = listOf(torrent.hash)
-                                        } else {
-                                            onRunAction("Deleted ${torrent.name}") {
-                                                repo.delete(listOf(torrent.hash), settings.defaultDeleteFilesWithTorrent)
-                                            }
-                                        }
-                                    }
-                                    SwipeCardAction.NONE -> Unit
-                                }
-                            }
+                            onTapHash = handleRowTap,
+                            onLongPressHash = handleRowLongPress,
+                            onQuickPauseResume = handleQuickPauseResume,
+                            onSwipeTrigger = handleSwipeTrigger
                         )
                     }
                 }
@@ -934,11 +960,12 @@ fun DashboardScreen(
 private fun LiveTelemetryCard(
     snapshot: MainDataSnapshot,
     settings: AppSettings,
+    dlColor: Color,
+    ulColor: Color,
     onOpenLimitsDialog: () -> Unit,
     onExpandGraph: () -> Unit
 ) {
     val st = snapshot.serverState
-    val (dlColor, ulColor) = resolveSpeedColors(settings)
 
     ElevatedCard(
         onClick = onOpenLimitsDialog,
@@ -1126,13 +1153,15 @@ private fun SpeedSparklineCanvas(
 private fun TorrentRowWrapper(
     torrent: TorrentItem,
     settings: AppSettings,
+    dlColor: Color,
+    ulColor: Color,
     isSelected: Boolean,
     inSelectionMode: Boolean,
     swipeAllowed: Boolean,
-    onTap: () -> Unit,
-    onLongPress: () -> Unit,
-    onQuickPauseResume: () -> Unit,
-    onSwipeTrigger: (SwipeCardAction) -> Unit
+    onTapHash: (String) -> Unit,
+    onLongPressHash: (String) -> Unit,
+    onQuickPauseResume: (TorrentItem) -> Unit,
+    onSwipeTrigger: (TorrentItem, SwipeCardAction) -> Unit
 ) {
     val swipeEnabled = !inSelectionMode &&
         (settings.swipeRightAction != SwipeCardAction.NONE || settings.swipeLeftAction != SwipeCardAction.NONE)
@@ -1141,9 +1170,11 @@ private fun TorrentRowWrapper(
         TorrentCardContent(
             torrent = torrent,
             settings = settings,
+            dlColor = dlColor,
+            ulColor = ulColor,
             isSelected = isSelected,
-            onTap = onTap,
-            onLongPress = onLongPress,
+            onTapHash = onTapHash,
+            onLongPressHash = onLongPressHash,
             onQuickPauseResume = onQuickPauseResume
         )
         return
@@ -1158,13 +1189,13 @@ private fun TorrentRowWrapper(
             when (target) {
                 SwipeToDismissBoxValue.StartToEnd -> {
                     if (settings.swipeRightAction != SwipeCardAction.NONE) {
-                        onSwipeTrigger(settings.swipeRightAction)
+                        onSwipeTrigger(torrent, settings.swipeRightAction)
                     }
                     false
                 }
                 SwipeToDismissBoxValue.EndToStart -> {
                     if (settings.swipeLeftAction != SwipeCardAction.NONE) {
-                        onSwipeTrigger(settings.swipeLeftAction)
+                        onSwipeTrigger(torrent, settings.swipeLeftAction)
                     }
                     false
                 }
@@ -1187,34 +1218,38 @@ private fun TorrentRowWrapper(
         enableDismissFromEndToStart = settings.swipeLeftAction != SwipeCardAction.NONE,
         backgroundContent = {
             val dir = dismissState.dismissDirection
-            val bgColor = when (dir) {
-                SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primaryContainer
-                SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
-                else -> Color.Transparent
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(MaterialTheme.shapes.medium)
-                    .background(bgColor)
-                    .padding(horizontal = 20.dp),
-                contentAlignment = if (dir == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd
-            ) {
-                val label = when (dir) {
-                    SwipeToDismissBoxValue.StartToEnd -> settings.swipeRightAction.label
-                    SwipeToDismissBoxValue.EndToStart -> settings.swipeLeftAction.label
-                    else -> ""
+            if (dir != SwipeToDismissBoxValue.Settled) {
+                val bgColor = when (dir) {
+                    SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primaryContainer
+                    SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
+                    else -> Color.Transparent
                 }
-                Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(bgColor)
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = if (dir == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd
+                ) {
+                    val label = when (dir) {
+                        SwipeToDismissBoxValue.StartToEnd -> settings.swipeRightAction.label
+                        SwipeToDismissBoxValue.EndToStart -> settings.swipeLeftAction.label
+                        else -> ""
+                    }
+                    Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
             }
         }
     ) {
         TorrentCardContent(
             torrent = torrent,
             settings = settings,
+            dlColor = dlColor,
+            ulColor = ulColor,
             isSelected = isSelected,
-            onTap = onTap,
-            onLongPress = onLongPress,
+            onTapHash = onTapHash,
+            onLongPressHash = onLongPressHash,
             onQuickPauseResume = onQuickPauseResume
         )
     }
@@ -1225,10 +1260,12 @@ private fun TorrentRowWrapper(
 private fun TorrentCardContent(
     torrent: TorrentItem,
     settings: AppSettings,
+    dlColor: Color,
+    ulColor: Color,
     isSelected: Boolean,
-    onTap: () -> Unit,
-    onLongPress: () -> Unit,
-    onQuickPauseResume: () -> Unit
+    onTapHash: (String) -> Unit,
+    onLongPressHash: (String) -> Unit,
+    onQuickPauseResume: (TorrentItem) -> Unit
 ) {
     val pad = when (settings.cardDensity) {
         CardDensity.COMPACT -> 10.dp
@@ -1248,8 +1285,8 @@ private fun TorrentCardContent(
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium)
             .combinedClickable(
-                onClick = onTap,
-                onLongClick = onLongPress
+                onClick = { onTapHash(torrent.hash) },
+                onLongClick = { onLongPressHash(torrent.hash) }
             )
     ) {
         Column(modifier = Modifier.padding(pad), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1280,7 +1317,7 @@ private fun TorrentCardContent(
                     )
                 }
                 IconButton(
-                    onClick = onQuickPauseResume,
+                    onClick = { onQuickPauseResume(torrent) },
                     modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
@@ -1332,45 +1369,75 @@ private fun TorrentCardContent(
                 }
             }
 
-            // Speed & Peers Row (with per-torrent speed limits right next to their speeds!)
-            val (cardDlColor, cardUlColor) = resolveSpeedColors(settings)
+            // Speed & Peers Row (single-pass Row in standard view; single flat FlowRow only when dual speeds or caps need wrapping!)
             val dlText = FormatUtils.formatSpeed(torrent.dlspeed, settings)
             val ulText = FormatUtils.formatSpeed(torrent.upspeed, settings)
-            val dlCapSuffix = if (torrent.dlLimit > 0L) {
+            val showLimits = settings.showPerTorrentLimitsOnCards
+            val dlCapSuffix = if (showLimits && torrent.dlLimit > 0L) {
                 " (max ${FormatUtils.formatSpeed(torrent.dlLimit, settings.useBinaryUnits, settings.showSpeedInBits)})"
             } else ""
-            val ulCapSuffix = if (torrent.upLimit > 0L) {
+            val ulCapSuffix = if (showLimits && torrent.upLimit > 0L) {
                 " (max ${FormatUtils.formatSpeed(torrent.upLimit, settings.useBinaryUnits, settings.showSpeedInBits)})"
             } else ""
+            val needsWrapSpeedRow = settings.showDualSpeedInBrackets || dlCapSuffix.isNotEmpty() || ulCapSuffix.isNotEmpty()
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
+            if (!needsWrapSpeedRow) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "↓ $dlText",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = dlColor,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "↑ $ulText",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ulColor,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                    if (settings.showSeedsPeersOnCards && settings.cardDensity != CardDensity.COMPACT) {
+                        Text(
+                            text = "S: ${torrent.numSeeds}/${torrent.numComplete} • P: ${torrent.numLeechs}/${torrent.numIncomplete}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+            } else {
                 FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
                         text = "↓ $dlText$dlCapSuffix",
                         style = MaterialTheme.typography.labelMedium,
-                        color = cardDlColor,
+                        color = dlColor,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         text = "↑ $ulText$ulCapSuffix",
                         style = MaterialTheme.typography.labelMedium,
-                        color = cardUlColor,
+                        color = ulColor,
                         fontWeight = FontWeight.SemiBold
                     )
-                }
-                if (settings.showSeedsPeersOnCards && settings.cardDensity != CardDensity.COMPACT) {
-                    Text(
-                        text = "S: ${torrent.numSeeds}/${torrent.numComplete} • P: ${torrent.numLeechs}/${torrent.numIncomplete}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (settings.showSeedsPeersOnCards && settings.cardDensity != CardDensity.COMPACT) {
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = "S: ${torrent.numSeeds}/${torrent.numComplete} • P: ${torrent.numLeechs}/${torrent.numIncomplete}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 

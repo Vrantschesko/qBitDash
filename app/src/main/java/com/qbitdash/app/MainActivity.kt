@@ -67,6 +67,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.abs
@@ -176,6 +178,7 @@ fun QbitDashAppContent(viewModel: MainViewModel) {
     val isRefreshingFleet by viewModel.isRefreshingFleet.collectAsStateWithLifecycle()
     val editingComputerProfile by viewModel.editingComputerProfile.collectAsStateWithLifecycle()
     val torrents by viewModel.filteredTorrents.collectAsStateWithLifecycle()
+    val groupCounts by viewModel.groupCounts.collectAsStateWithLifecycle()
     val destination by viewModel.destination.collectAsStateWithLifecycle()
     val isMonitorRunning by viewModel.isMonitorServiceRunning.collectAsStateWithLifecycle()
 
@@ -264,7 +267,7 @@ fun QbitDashAppContent(viewModel: MainViewModel) {
                     }
                     val fromIdx = order(initialState)
                     val toIdx = order(targetState)
-                    val duration = 280
+                    val duration = 195
                     val easing = FastOutSlowInEasing
 
                     when {
@@ -330,6 +333,7 @@ fun QbitDashAppContent(viewModel: MainViewModel) {
                     AppDestination.DASHBOARD -> DashboardScreen(
                         snapshot = snapshot,
                         torrents = torrents,
+                        groupCounts = groupCounts,
                         settings = settings,
                         isMonitorRunning = isMonitorRunning,
                         searchQuery = searchQuery,
@@ -443,6 +447,7 @@ fun QbitDashAppContent(viewModel: MainViewModel) {
                 repo = viewModel.qbitRepo,
                 onDismiss = viewModel::closeInspector,
                 onRefresh = { viewModel.refreshInspector(hash) },
+                onSelectedTabChanged = viewModel::setInspectorActiveTab,
                 onRunAction = viewModel::runTorrentAction,
                 onSetFilePriority = { indices, prio -> viewModel.changeFilePriority(hash, indices, prio) },
                 onUpdateSettings = viewModel::updateAppSettings
@@ -450,6 +455,11 @@ fun QbitDashAppContent(viewModel: MainViewModel) {
         }
     }
 }
+
+private val DOCK_SLIDE_SPRING = spring<Dp>(
+    dampingRatio = 0.72f,
+    stiffness = 380f
+)
 
 /**
  * Custom Material 3 Bottom Dock with a single unified iOS-style elastic sliding
@@ -528,12 +538,8 @@ private fun QbitBottomNavigationDock(
             }
 
             // Single unified spring driving the sliding pill between ANY pair of tabs
-            val slideSpring = spring<androidx.compose.ui.unit.Dp>(
-                dampingRatio = 0.72f,
-                stiffness = 340f
-            )
-            val animX by animateDpAsState(targetValue = targetX, animationSpec = slideSpring, label = "UnifiedPillX")
-            val animW by animateDpAsState(targetValue = targetW, animationSpec = slideSpring, label = "UnifiedPillW")
+            val animX by animateDpAsState(targetValue = targetX, animationSpec = DOCK_SLIDE_SPRING, label = "UnifiedPillX")
+            val animW by animateDpAsState(targetValue = targetW, animationSpec = DOCK_SLIDE_SPRING, label = "UnifiedPillW")
             val pillAlpha by animateFloatAsState(
                 targetValue = if (activeSlot >= 0) 1f else 0f,
                 animationSpec = tween(180),
@@ -556,7 +562,7 @@ private fun QbitBottomNavigationDock(
                 tonalElevation = 6.dp,
                 shadowElevation = 4.dp,
                 modifier = Modifier
-                    .offset(x = centerX)
+                    .offset { IntOffset(centerX.roundToPx(), 0) }
                     .width(centerW)
                     .fillMaxHeight()
             ) {}
@@ -568,7 +574,7 @@ private fun QbitBottomNavigationDock(
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                 shadowElevation = if (stretchFactor > 0.06f) 8.dp else 3.dp,
                 modifier = Modifier
-                    .offset(x = stretchedX, y = innerPad)
+                    .offset { IntOffset(stretchedX.roundToPx(), innerPad.roundToPx()) }
                     .width(stretchedW)
                     .height(60.dp - innerPad * 2)
                     .graphicsLayer {

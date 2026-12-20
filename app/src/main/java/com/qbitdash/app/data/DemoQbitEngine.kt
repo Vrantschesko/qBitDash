@@ -724,12 +724,19 @@ class DemoQbitEngine(private val variant: Int = 0) {
     @Synchronized
     fun buildComputerOverview(profile: ServerProfile, previous: ComputerOverview? = null): ComputerOverview {
         val snap = nextSnapshot(MainDataSnapshot())
-        val list = snap.torrents.values
-        val history = ((previous?.speedHistory ?: emptyList()) + SpeedSample(
-            timestampMs = System.currentTimeMillis(),
-            dlSpeed = snap.serverState.dlInfoSpeed,
-            upSpeed = snap.serverState.upInfoSpeed
-        )).takeLast(40)
+        val summary = MainDataMerger.summarizeTorrentsForOverview(snap.torrents.values)
+        val prevHistory = previous?.speedHistory ?: emptyList()
+        val history = buildList(minOf(prevHistory.size + 1, QbitRepository.MAX_STORED_SPEED_SAMPLES)) {
+            val drop = (prevHistory.size + 1 - QbitRepository.MAX_STORED_SPEED_SAMPLES).coerceAtLeast(0)
+            for (i in drop until prevHistory.size) add(prevHistory[i])
+            add(
+                SpeedSample(
+                    timestampMs = System.currentTimeMillis(),
+                    dlSpeed = snap.serverState.dlInfoSpeed,
+                    upSpeed = snap.serverState.upInfoSpeed
+                )
+            )
+        }
 
         return ComputerOverview(
             profile = profile,
@@ -744,19 +751,19 @@ class DemoQbitEngine(private val variant: Int = 0) {
             serverState = snap.serverState,
             defaultSavePath = prefs.savePath,
             listenPort = prefs.listenPort,
-            totalTorrents = list.size,
-            downloadingCount = list.count { it.matchesGroup(TorrentStateGroup.DOWNLOADING) && !it.isPausedOrStopped },
-            seedingCount = list.count { it.matchesGroup(TorrentStateGroup.SEEDING) && !it.isPausedOrStopped },
-            pausedCount = list.count { it.isPausedOrStopped },
-            completedCount = list.count { it.matchesGroup(TorrentStateGroup.COMPLETED) },
-            stalledCount = list.count { it.matchesGroup(TorrentStateGroup.STALLED) },
-            queuedCount = list.count { it.matchesGroup(TorrentStateGroup.QUEUED) },
-            checkingCount = list.count { it.matchesGroup(TorrentStateGroup.CHECKING) },
-            erroredCount = list.count { it.matchesGroup(TorrentStateGroup.ERROR) },
-            totalTorrentsSizeBytes = list.sumOf { it.size },
+            totalTorrents = summary.totalTorrents,
+            downloadingCount = summary.downloadingCount,
+            seedingCount = summary.seedingCount,
+            pausedCount = summary.pausedCount,
+            completedCount = summary.completedCount,
+            stalledCount = summary.stalledCount,
+            queuedCount = summary.queuedCount,
+            checkingCount = summary.checkingCount,
+            erroredCount = summary.erroredCount,
+            totalTorrentsSizeBytes = summary.totalTorrentsSizeBytes,
             categoriesCount = snap.categories.size,
             tagsCount = snap.tags.size,
-            topActiveTorrents = list.sortedByDescending { it.dlspeed + it.upspeed }.take(3),
+            topActiveTorrents = summary.topActiveTorrents,
             speedHistory = history,
             lastCheckedMs = System.currentTimeMillis(),
             lastError = null
